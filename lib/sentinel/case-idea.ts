@@ -1,6 +1,7 @@
 import {env} from 'cloudflare:workers';
 import {database} from '@/db/store';
 import {companyFile} from './edgar';
+import {dataCheckView} from './data-checks';
 import {buildEvidencePack} from './evidence-pack';
 import {whatChanged,priceContext} from './case-context';
 import {archivedDailyBars as bars} from './daily-bars';
@@ -29,12 +30,13 @@ export async function holdings(owner:string){
 const fitFor=(symbol:string,h:Awaited<ReturnType<typeof holdings>>):PortfolioFit=>portfolioFit({symbol,manual:h?.manual??null,autoOpenSymbols:h?.autoOpenSymbols??[],standardPositionCents:AUTO_POLICY.positionCents});
 
 export async function caseIdea(owner:string,kase:any,held:Awaited<ReturnType<typeof holdings>>){
- const asOf=String(kase.createdAt);let figures:any[]=[],quarterly:any[]=[];const notes:string[]=[];
- if(kase.identity?.cik){try{const file=await companyFile('sec:'+kase.identity.cik,asOf,'recorded',owner);figures=file.figures;quarterly=file.quarterlyFigures;}catch{notes.push('SEC figures could not be loaded.');}}
+ const asOf=String(kase.createdAt);let figures:any[]=[],quarterly:any[]=[],sic:string|null=null;const notes:string[]=[];
+ if(kase.identity?.cik){try{const file=await companyFile('sec:'+kase.identity.cik,asOf,'recorded',owner);figures=file.figures;quarterly=file.quarterlyFigures;sic=file.entity?.sic==null?null:String(file.entity.sic);}catch{notes.push('SEC figures could not be loaded.');}}
  const pack=buildEvidencePack({caseId:kase.id,kase,figures,quarterlyFigures:quarterly,asOf,recordedBy:asOf});pack.missing.push(...notes);
  const context=whatChanged(pack,kase),score=caseEvidenceScore(kase),match=caseEventMatch(kase);
  // `thesis(price)` rebuilds the panel once the owner has asked for prices; the observations do not change.
- return {context,score,match,idea:ideaCard({kase,context,score,match,fit:fitFor(String(kase.symbol??''),held)}),thesis:(price?:any)=>buildThesis({kase,context,match,price})};
+ // Data checks (data-checks-v1): display only, from the figures above. Computed after everything else and fed into nothing.
+ return {context,score,match,dataChecks:dataCheckView(figures,sic,kase.identity?.cik??null),idea:ideaCard({kase,context,score,match,fit:fitFor(String(kase.symbol??''),held)}),thesis:(price?:any)=>buildThesis({kase,context,match,price})};
 }
 
 /** Daily closes around the event vs SPY. Fetched only when a person asks; archived and reused for 6 hours. */

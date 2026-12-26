@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { ThesisPanel } from "./thesis-panel";
 import { CaseOverview } from "./case-overview";
+import { DataChecks } from "./data-checks";
 
 /* "What changed?" in the case sheet: event, sourced business changes, risks, valuation, price context, gaps. */
 
@@ -107,6 +108,7 @@ export function WhatChanged({ caseId, symbol }: { caseId: string; symbol: string
   const ev = d.event, p = d.price, v = d.valuation;
   return (<>
     <CaseOverview d={d} symbol={symbol} />
+    <DataChecks v={d.dataChecks} />
     {d.thesis && <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer font-semibold">Full investment thesis and price context</summary><div className="mt-3"><ThesisPanel t={d.thesis} onLoadPrices={loadPrices} loadingPrice={loadingPrice} caseId={caseId} marketModel={d.price?.marketModel} /></div></details>}
     {d.idea && <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer font-semibold">Full idea and practice portfolio context</summary><div className="mt-3"><IdeaCard idea={d.idea} /></div></details>}
     <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer font-semibold">Financial figures, sources and missing information</summary><div className="mt-3 space-y-4 text-sm">

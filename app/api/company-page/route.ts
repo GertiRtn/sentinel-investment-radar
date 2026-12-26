@@ -6,6 +6,7 @@ import {TAG_LIST_V5} from '@/lib/sentinel/financial';
 import {archivedDailyBars} from '@/lib/sentinel/daily-bars';
 import {caseIdea,holdings,parseCase} from '@/lib/sentinel/case-idea';
 import {buildCompanyPage} from '@/lib/sentinel/company-page';
+import {dataCheckView} from '@/lib/sentinel/data-checks';
 export const dynamic='force-dynamic';
 
 /**
@@ -36,7 +37,9 @@ export async function GET(request:Request){try{
   try{const [s,y]=await Promise.all([archivedDailyBars(symbol,start,end,creds as any),archivedDailyBars('SPY',start,end,creds as any)]);bars={stock:s.payload,spy:y.payload,fetchedAt:s.fetchedAt<y.fetchedAt?s.fetchedAt:y.fetchedAt,error:null};}
   catch(e){bars.error=e instanceof Error?e.message:'Daily prices could not be loaded.';}}
  const manual=held?.manual?held.manual.open.filter(p=>p.symbol===symbol).reduce((n,p)=>n+p.amountCents,0):null;
- return json(buildCompanyPage({symbol,entity:entity?{name:entity.name,cik:entity.cik,sic:entity.sic??null}:null,followed,cases,
+ // Data checks (data-checks-v1): display only, from the figures already read; the page itself is built without them.
+ const dataChecks=entity?dataCheckView(figures,entity.sic==null?null:String(entity.sic),entity.cik??null):null;
+ return json({...buildCompanyPage({symbol,entity:entity?{name:entity.name,cik:entity.cik,sic:entity.sic??null}:null,followed,cases,
   latestIdea:idea?{view:idea.idea.view,score:idea.score,summary:idea.thesis().summary,match:idea.match}:null,verifications,figures,quarterly,figuresAsOf,bars,
-  positions:{manualCents:manual,inExperiment:held?held.autoOpenSymbols.includes(symbol):null}}));
+  positions:{manualCents:manual,inExperiment:held?held.autoOpenSymbols.includes(symbol):null}}),dataChecks});
 }catch(e){return failure(e)}}
