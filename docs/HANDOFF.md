@@ -967,6 +967,7 @@ Measured locally on synthetic data (`signal_log` shaped like production: 6 KB ca
 
 **Rows read per outcome run (constructed):**
 - 30 days (96,380 rows, 2,880 complete cases): before 15,005 · after 21,122 (+41%) · alternative (read all cases, outcomes and attempts once, filter in code) 6,500.
+- 60 days (191,720 rows, 5,760 complete cases): before 15,193 · after 54,242 (+257%) · alternative 11,120 (−27%). The SQL version grows faster than the case count; the alternative grows about 2 rows per case.
 - The rise is the cost of reaching every case: about 7 rows per complete case per run, growing with the number of cases. The old query stopped after 400 cases.
 
 **Tests:**
