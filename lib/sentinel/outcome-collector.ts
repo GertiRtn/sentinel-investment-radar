@@ -5,32 +5,49 @@ type Pair={caseId:string;caseAt:string;symbol:string;cik:string|null;horizon:num
 type Bars={symbol:string;text:string;payload:any;rawId:string;digest:string};
 /**
  * Due (case, horizon) pairs that have NO outcome record yet (outcome-selection-v2, 2026-12-26).
- * Until 2026-12-26 this read the 400 oldest complete cases and filtered in memory, so once 400 older cases existed no
- * newer case was ever reached. Now the query itself keeps only pairs that are due (the horizon calendar below) and
- * unrecorded, before the limit, so every such pair can be reached however many older cases exist.
- * Order: pairs never attempted first, oldest due date first; then attempted pairs, oldest last attempt first. Pairs
- * attempted in the last six hours are skipped (the existing retry rule), so they cannot block others.
+ * Until 2026-12-26 this read the 400 oldest complete cases and filtered afterwards, so once 400 older cases existed no
+ * newer case was ever reached. Now every complete case, every outcome record and every attempt is read ONCE per run
+ * (each through its existing partial index, named with INDEXED BY) and filtered in code: no fixed cap, so every due,
+ * unrecorded pair can be reached however many older cases exist.
+ * Rows read grow linearly with the number of cases (about 2 per case; scripts/outcome-workload.mjs, constructed:
+ * ~6,500 at 2,880 cases, ~11,120 at 5,760). Revisit if cases reach tens of thousands. A version filtering in SQL was
+ * rejected: D1's planner made it read 41%-257% more than the old query (same script).
  * Records written before horizons existed carry horizonIntervals 5; attempts without a horizon count as 5.
- * Set-based, not one lookup per pair: each kind is read once through its existing partial index (discovery_case_lookup,
- * outcome_case_lookup, outcome_attempt_lookup, named with INDEXED BY) and joined on one text key (case id | horizon) through automatic
- * indexes. A per-pair version scanned the owner's whole history for every pair in D1's planner, and a join on the
- * untyped case id fell back to horizon only (both measured: scripts/outcome-workload.mjs). No new index.
  */
 export const OUTCOME_SELECTION_VERSION='outcome-selection-v2';
-const DUE_PAIRS_SQL=`WITH h(n,cutoff,wait) AS (VALUES (5,?,${horizonWaitDays(5)}),(20,?,${horizonWaitDays(20)}),(60,?,${horizonWaitDays(60)}),(120,?,${horizonWaitDays(120)})),
-c AS MATERIALIZED (SELECT id,created_at,json_extract(body,'$.symbol') AS symbol,json_extract(body,'$.identity.cik') AS cik FROM signal_log INDEXED BY discovery_case_lookup WHERE owner=? AND kind='discovery_case' AND created_at<=? AND json_extract(body,'$.status')='complete'),
-done AS MATERIALIZED (SELECT DISTINCT CAST(json_extract(body,'$.caseId') AS TEXT)||'|'||COALESCE(json_extract(body,'$.horizonIntervals'),5) AS k FROM signal_log INDEXED BY outcome_case_lookup WHERE owner=? AND kind='discovery_outcome'),
-att AS MATERIALIZED (SELECT CAST(json_extract(body,'$.caseId') AS TEXT)||'|'||COALESCE(json_extract(body,'$.horizonIntervals'),5) AS k,MAX(created_at) AS last FROM signal_log INDEXED BY outcome_attempt_lookup WHERE owner=? AND kind='outcome_attempt' GROUP BY 1),
-p AS (SELECT c.id,c.created_at,c.symbol,c.cik,h.n AS horizon,julianday(c.created_at)+h.wait AS due,c.id||'|'||h.n AS k FROM c JOIN h ON c.created_at<=h.cutoff)
-SELECT p.id,p.created_at,p.symbol,p.cik,p.horizon,att.last AS last_attempt FROM p LEFT JOIN att ON att.k=p.k
-WHERE NOT EXISTS (SELECT 1 FROM done WHERE done.k=p.k) AND (att.last IS NULL OR att.last<=?)
-ORDER BY att.last IS NOT NULL,CASE WHEN att.last IS NULL THEN p.due END,att.last,p.created_at,p.id,p.horizon LIMIT ?`;
+export const OUTCOME_SELECTION_SQL={
+ cases:"SELECT id,created_at,json_extract(body,'$.symbol') AS symbol,json_extract(body,'$.identity.cik') AS cik FROM signal_log INDEXED BY discovery_case_lookup WHERE owner=? AND kind='discovery_case' AND created_at<=? AND json_extract(body,'$.status')='complete'",
+ done:"SELECT json_extract(body,'$.caseId') AS c,COALESCE(json_extract(body,'$.horizonIntervals'),5) AS h FROM signal_log INDEXED BY outcome_case_lookup WHERE owner=? AND kind='discovery_outcome'",
+ attempts:"SELECT json_extract(body,'$.caseId') AS c,COALESCE(json_extract(body,'$.horizonIntervals'),5) AS h,MAX(created_at) AS last FROM signal_log INDEXED BY outcome_attempt_lookup WHERE owner=? AND kind='outcome_attempt' GROUP BY 1,2",
+};
+
+type CaseRow={id:string;created_at:string;symbol:unknown;cik:unknown};
+/**
+ * Pure selection. A pair is due when the case is at least horizonWaitDays(h) old, and is kept only when it has no
+ * outcome record and was not attempted in the last six hours. Order: never attempted first, earliest due date first;
+ * then attempted pairs, oldest last attempt first; ties by case time, case id and horizon.
+ */
+export function selectDuePairs(cases:CaseRow[],done:{c:unknown;h:unknown}[],attempts:{c:unknown;h:unknown;last:unknown}[],limit:number,nowMs:number):Pair[]{
+ const D=86400000,cooldown=nowMs-6*3600000,key=(c:unknown,h:unknown)=>String(c)+'|'+Number(h);
+ const recorded=new Set(done.map(r=>key(r.c,r.h))),last=new Map<string,number>();
+ for(const a of attempts){const t=Date.parse(String(a.last));const k=key(a.c,a.h);if(Number.isFinite(t)&&t>(last.get(k)??-Infinity))last.set(k,t);}
+ const out:(Pair&{due:number;last:number|null})[]=[];
+ for(const c of cases){const at=Date.parse(c.created_at);if(!Number.isFinite(at))continue;
+  for(const h of OUTCOME_HORIZONS){const due=at+horizonWaitDays(h)*D,k=key(c.id,h),l=last.get(k)??null;
+   if(due>nowMs||recorded.has(k)||(l!==null&&l>cooldown))continue;
+   out.push({caseId:String(c.id),caseAt:c.created_at,symbol:String(c.symbol??''),cik:(c.cik as string)??null,horizon:h,due,last:l});}}
+ out.sort((a,b)=>(a.last===null?0:1)-(b.last===null?0:1)||(a.last===null?a.due-b.due:a.last-(b.last as number))||a.caseAt.localeCompare(b.caseAt)||a.caseId.localeCompare(b.caseId)||a.horizon-b.horizon);
+ return out.slice(0,limit).map(({due,last,...p})=>p);
+}
 
 export async function dueOutcomePairs(owner:string,limit:number,nowMs=Date.now()):Promise<Pair[]>{
- const D=86400000,cut=(h:number)=>new Date(nowMs-horizonWaitDays(h)*D).toISOString(),cooldown=new Date(nowMs-6*3600000).toISOString();
- if(OUTCOME_HORIZONS.join()!=='5,20,60,120')throw new Error('Outcome horizons changed: update the due-pair query.');
- const rows=(await database().prepare(DUE_PAIRS_SQL).bind(cut(5),cut(20),cut(60),cut(120),owner,cut(5),owner,owner,cooldown,limit).all<any>()).results;
- return rows.map(r=>({caseId:String(r.id),caseAt:String(r.created_at),symbol:String(r.symbol??''),cik:r.cik??null,horizon:Number(r.horizon)}));
+ const db=database(),firstCutoff=new Date(nowMs-horizonWaitDays(OUTCOME_HORIZONS[0])*86400000).toISOString();
+ const [cases,done,attempts]=await db.batch([
+  db.prepare(OUTCOME_SELECTION_SQL.cases).bind(owner,firstCutoff),
+  db.prepare(OUTCOME_SELECTION_SQL.done).bind(owner),
+  db.prepare(OUTCOME_SELECTION_SQL.attempts).bind(owner),
+ ]);
+ return selectDuePairs(cases.results as CaseRow[],done.results as any[],attempts.results as any[],limit,nowMs);
 }
 
 /** One bar request per symbol per run, from the earliest needed date; SPY is fetched once and shared. */

@@ -979,3 +979,22 @@ Measured locally on synthetic data (`signal_log` shaped like production: 6 KB ca
 - (a) Ship the SQL-filtered version (+41% at 30 days).
 - (b) Ship the read-once-filter-in-code version (−57%; not "in the query" as item 1 asked).
 - (c) Ask for an index (not added, per the brief).
+
+## 2026-12-26 (later) — Claude Code (Opus): fix 1 shipped as the read-once version (founder decision)
+
+**Decision (founder, 2026-12-26):** use the read-once version. Do not ship the filter-in-SQL version, which read 41%–257% more.
+
+**Built (`outcome-selection-v2`):**
+- `dueOutcomePairs` reads every complete case, every outcome record and every attempt once (`OUTCOME_SELECTION_SQL`, existing partial indexes via `INDEXED BY`).
+- A pure `selectDuePairs` keeps due, unrecorded pairs not attempted in the last 6 hours, in this order: never attempted first by earliest due date, then oldest last attempt.
+- Kept: 8 pairs / 20 s, the 6-hour rule, the per-symbol earliest-date bar fetch, all record formats, and the 5 new tests.
+- `scripts/outcome-workload.mjs` (local, constructed, read-only towards production) now compares old against read-once only.
+
+**Rows read per outcome run (constructed):**
+- 2,880 complete cases: 15,005 before → 6,500 after.
+- 5,760 complete cases: 15,193 before → 11,120 after.
+- Linear in the number of cases; revisit if cases reach tens of thousands.
+
+**Tests:** 323 tests, 319 pass. The same 4 date-dependent decision-workflow tests fail as on main, now issue #53 (not fixed here). `tsc` clean, build OK.
+
+**Not verified:** production. After publishing, read `/api/selection-comparison?horizon=5`: the selected group's "due with no record" should fall towards 0 over a few hourly runs. Also read `/api/pipeline`.
