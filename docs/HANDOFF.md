@@ -998,3 +998,24 @@ Measured locally on synthetic data (`signal_log` shaped like production: 6 KB ca
 **Tests:** 323 tests, 319 pass. The same 4 date-dependent decision-workflow tests fail as on main, now issue #53 (not fixed here). `tsc` clean, build OK.
 
 **Not verified:** production. After publishing, read `/api/selection-comparison?horizon=5`: the selected group's "due with no record" should fall towards 0 over a few hourly runs. Also read `/api/pipeline`.
+
+## 2026-12-26 (evening) — Claude Code (Opus): fix 2, outcome failures get a clear reason and a final state
+
+**Baseline:** main fea3fca (#54 merged and published), 323 tests (319 pass; the 4 date-dependent failures are issue #53). Branch `outcome-final-state`. Not merged, not published.
+
+**Built:**
+- **Message:** a response with no bars for the stock (none, or an empty list) is now "No IEX bars returned for this stock in the date range" (was "Invalid historical bars"). SPY with no bars gets its own message. "Not enough matching bars" is unchanged.
+- **One versioned constant,** `OUTCOME_UNAVAILABLE_RULE` (`outcome-unavailable-v1`, frozen): 8 attempts AND the latest at least 14 days after due AND the latest failure about the stock's data.
+- **Only data failures count:** no bars, too few bars, duplicate bar, unusable symbol, and the old "invalid" message. Provider, network and configuration failures never make a pair final.
+- **Final record:** when the rule first holds, one `outcome_unavailable` record (body version `outcome-unavailable-v1`, reason, attempt count, due date) is appended with a fixed id. Attempt records are never edited.
+- **Selection:** skips final pairs, deciding from the attempt rows it already reads (the attempt query gains `COUNT(*)` and the last message). No new index, no extra read.
+- **`/api/selection-comparison`:** counts `unavailable` per group on its own (never "due with no record", a gain or a loss), from one extra read of attempts through the existing partial index (on request only).
+
+**Why the selection does not read the new records:** a new kind has no partial index, so finding them each hourly run would scan the owner's whole history. A new index would need a migration, and how migrations reach the Site is not documented here. If a planned index were missing, a query naming it would fail the outcome step.
+
+**Rows read per outcome run (constructed):** unchanged from main: 6,500 at 2,880 cases and 11,120 at 5,760.
+
+**Tests:** 330, 326 pass; the same 4 known failures.
+- New pure tests: the messages; the rule's thresholds, data versus provider failures, and the frozen versioned constant; the comparison's own `unavailable` count.
+- New Miniflare tests: the 8th no-bars failure past the threshold appends one record, attempts are unchanged and the route counts it; final pairs skipped while provider-failure and not-yet-14-days pairs stay; a temporary "too few bars" pair succeeds on retry; a provider outage at the threshold never becomes final.
+- `tsc` clean, build OK.

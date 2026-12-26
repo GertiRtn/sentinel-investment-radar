@@ -7,7 +7,7 @@
  * different return against SPY than the cases Sentinel assessed and did not select, after the same simulated costs?
  * Below MIN_PER_GROUP usable outcomes in either group, only counts are returned: no averages, no intervals, no claims.
  */
-import { OUTCOME_HORIZONS, horizonWaitDays } from './outcome-observation';
+import { OUTCOME_HORIZONS, horizonWaitDays, outcomeUnavailable, outcomeDueMs, OUTCOME_UNAVAILABLE_RULE } from './outcome-observation';
 import { meetsIdeaRules, IDEA_SELECT_VERSION } from './idea-select';
 import { COST_BASIS, STATS_VERSION, afterCosts, excessAfterCosts, validReturn, validDay, mean, median, overlapBlockLength, blockBootstrap, blockBootstrapMean } from './research-stats';
 
@@ -71,10 +71,12 @@ function difference(sel: Used[], not: Used[], blockLength: number) {
  * `cases` may hold every case, or only screen-v2 cases with `olderScreenCount` giving the number left out by the read.
  * `truncated` means the read hit its row limit; the caller reads newest first, so the oldest cases are the ones missing.
  */
-export function selectionComparison(input: { cases: CompareCase[]; outcomes: OutcomeRow[]; horizon: number; now: string; truncated?: boolean; olderScreenCount?: number }) {
+export type AttemptRow = { caseId: string; horizon: number; attempts: number; lastAttemptAt: string | null; lastMessage: unknown };
+export function selectionComparison(input: { cases: CompareCase[]; outcomes: OutcomeRow[]; horizon: number; now: string; truncated?: boolean; olderScreenCount?: number; attempts?: AttemptRow[] }) {
   const { horizon, now } = input;
   if (!(OUTCOME_HORIZONS as readonly number[]).includes(horizon)) throw new Error('horizon must be 5, 20, 60 or 120 trading-day intervals.');
   const today = now.slice(0, 10), dueBefore = Date.parse(now) - horizonWaitDays(horizon) * 86400000;
+  const tried = new Map((input.attempts ?? []).filter(x => x.horizon === horizon).map(x => [x.caseId, x]));
 
   const all = input.cases;
   const olderScreen = all.filter(c => c.screenVersion !== SCREEN_V2).length + (input.olderScreenCount ?? 0);
@@ -93,12 +95,17 @@ export function selectionComparison(input: { cases: CompareCase[]; outcomes: Out
   }
 
   type Row = { caseId: string; symbol: string; createdAt: string; group: Group; conclusion: string; direction: string; labelVersion: string; labelSource: string; storedLabelVersion: string | null;
-    outcome: 'used' | 'not_yet_due' | 'due_no_record' | 'rejected' | 'overlap_left_out'; reason: string | null; entryDate: string | null; exitDate: string | null };
+    outcome: 'used' | 'not_yet_due' | 'due_no_record' | 'unavailable' | 'rejected' | 'overlap_left_out'; reason: string | null; entryDate: string | null; exitDate: string | null };
   const rows: Row[] = [], valid: Used[] = [];
   for (const c of included) {
     const group: Group = meetsIdeaRules(c as any) ? 'selected' : 'not_selected', os = byCase.get(c.id) ?? [];
     const base = { caseId: c.id, symbol: c.symbol, createdAt: c.createdAt, group, conclusion: c.conclusion, direction: c.direction, labelVersion: c.label.version, labelSource: c.label.source, storedLabelVersion: c.label.storedVersion, entryDate: null, exitDate: null };
-    if (!os.length) { rows.push({ ...base, outcome: Date.parse(c.createdAt) > dueBefore ? 'not_yet_due' : 'due_no_record', reason: null }); continue; }
+    if (!os.length) {
+      // Final state (outcome-unavailable-v1): counted on its own, never as a gain, a loss, a pass or 'no record'.
+      const a = tried.get(c.id);
+      if (a && outcomeUnavailable(a, outcomeDueMs(c.createdAt, horizon))) { rows.push({ ...base, outcome: 'unavailable', reason: String(a.lastMessage ?? '') }); continue; }
+      rows.push({ ...base, outcome: Date.parse(c.createdAt) > dueBefore ? 'not_yet_due' : 'due_no_record', reason: null }); continue;
+    }
     if (os.length > 1) { rows.push({ ...base, outcome: 'rejected', reason: 'more than one outcome record for this case and horizon' }); continue; }
     const o = os[0], problem = outcomeProblem(c, o, horizon, today);
     if (problem) { rows.push({ ...base, outcome: 'rejected', reason: problem }); continue; }
@@ -121,7 +128,7 @@ export function selectionComparison(input: { cases: CompareCase[]; outcomes: Out
     const rs = rows.filter(r => r.group === g), used = kept.filter(u => u.group === g);
     return {
       cases: rs.length, used: used.length,
-      notYetDue: rs.filter(r => r.outcome === 'not_yet_due').length, dueNoRecord: rs.filter(r => r.outcome === 'due_no_record').length,
+      notYetDue: rs.filter(r => r.outcome === 'not_yet_due').length, dueNoRecord: rs.filter(r => r.outcome === 'due_no_record').length, unavailable: rs.filter(r => r.outcome === 'unavailable').length,
       rejected: tally(rs.filter(r => r.outcome === 'rejected').map(r => r.reason!)), overlapLeftOut: rs.filter(r => r.outcome === 'overlap_left_out').length,
       companies: new Set(used.map(u => u.c.symbol)).size, entryDates: new Set(used.map(u => u.entryDate)).size,
       firstEntry: used.map(u => u.entryDate).sort()[0] ?? null, lastExit: used.map(u => u.exitDate).sort().at(-1) ?? null,
@@ -159,6 +166,7 @@ export function selectionComparison(input: { cases: CompareCase[]; outcomes: Out
       `Entry is the first completed IEX daily close after the case's UTC date; exit is ${horizon} matched trading days later; SPY is measured on the same dates. Prices are split- and dividend-adjusted.`,
       'Within each group, a company\'s later case is left out while its earlier case\'s window is still open.',
       'One horizon per comparison; horizons are never pooled.',
+      `Unavailable (${OUTCOME_UNAVAILABLE_RULE.version}): at least ${OUTCOME_UNAVAILABLE_RULE.minAttempts} failed attempts, the latest at least ${OUTCOME_UNAVAILABLE_RULE.minDaysAfterDue} days after the horizon was due, for a reason about the stock's data. Counted on its own, never as a gain or a loss.`,
       'Each case records the news-direction version and whether its label was stored or computed from its stored text.',
     ],
     canEstablish: status === 'computed'
