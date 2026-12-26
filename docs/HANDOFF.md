@@ -1019,3 +1019,27 @@ Measured locally on synthetic data (`signal_log` shaped like production: 6 KB ca
 - New pure tests: the messages; the rule's thresholds, data versus provider failures, and the frozen versioned constant; the comparison's own `unavailable` count.
 - New Miniflare tests: the 8th no-bars failure past the threshold appends one record, attempts are unchanged and the route counts it; final pairs skipped while provider-failure and not-yet-14-days pairs stay; a temporary "too few bars" pair succeeds on retry; a provider outage at the threshold never becomes final.
 - `tsc` clean, build OK.
+
+## 2026-12-26 (late) — Claude Code (Opus): fix 3, data checks (display and counts only)
+
+**Baseline:** main 6330a1d (#54 and #55 merged). Branch `data-checks`. Not merged, not published.
+
+**Built (details in AGENTS.md, "Data checks"):**
+- `data-checks-v1`: C1–C5 computed on the fly from figures the views already derive.
+- C1, C3 and C5 shown on the case view and the company page, with the filing link and "checked with data-checks-v1".
+- `GET /api/data-checks-dry-run` returns counts and up to 5 example case ids per check.
+- Financial companies are identified by `isFinancial()` from investment-case (SIC 6000–6799 except REITs 6798). An unknown industry code means C2 is not checked.
+
+**Rows read:** company page and case view, no new query (the checks use figures and the industry code those routes already read). The dry-run route is new and on request only.
+
+**Real filings (SEC companyfacts fetched 2026-12-26, generic User-Agent):** MERCURY GENERAL (MCY, SIC 6331): C5 flagged ($29.6M chosen tag vs $5.99B Revenues), C2 not applicable, others clear. McEwen (MUX, SIC 1040): C1 and C3 flagged (10-Q filed 2026-05-06), others clear. Same under xbrl-tags-v1 and v5.
+
+**Flagged counts on stored cases:** not measured (production D1 unreachable from the container). Run `/api/data-checks-dry-run` on the Site.
+
+**Tests:** 337, 333 pass; the 4 known date-dependent failures (issue #53). 7 new tests:
+- one per check, with true and false examples on MCY- and MUX-shaped fixtures;
+- display and wording;
+- outputs identical with and without the checks (deep-frozen inputs);
+- the pure dry run;
+- a Miniflare route test for the case view, the company page and the dry run, with nothing written.
+`tsc` clean, build OK.

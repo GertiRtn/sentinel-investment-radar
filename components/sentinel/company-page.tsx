@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowUpRight, Check, Clock3, ExternalLink, FlaskConical, Hel
 import { CartesianGrid, ComposedChart, Line, LineChart, Bar, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Switch } from "@/components/ui/switch";
 import { WhatChanged } from "./what-changed";
+import { DataChecks } from "./data-checks";
 import { ResearchTeamPanel } from "./research-team-panel";
 import { InvestmentCasePanel } from "./investment-case";
 import { ImpliedExpectationsPanel } from "./implied-expectations";
@@ -209,6 +210,7 @@ export function CompanyPageView({ symbol }: { symbol: string }) {
           <div className="min-w-0 space-y-6">
             <PriceCard p={p} symbol={symbol} />
             <KeyFigures rows={d.keyFigures} />
+            <DataChecks v={d.dataChecks} />
             <Financials f={d.financials} />
             <ImpliedExpectationsPanel symbol={symbol} />
             <DecisionComparePanel symbol={symbol} caseId={d.assessment?.caseId ?? null} />
