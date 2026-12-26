@@ -949,3 +949,52 @@ Measured locally on synthetic data (`signal_log` shaped like production: 6 KB ca
 - `tsc` clean, build OK.
 
 **Not verified:** the Site, real D1 row counts, real stage times, and the platform's request limit.
+
+## 2026-12-26 — Claude Code (Opus): fix 1, outcome scan selection (STOPPED for the founder's decision: rows read rose more than 10%)
+
+**Baseline:** main 91f4645 (#52 merged). Branch `outcome-scan-selection`, pushed, **no PR**: the brief says to stop for a decision if rows read rise more than 10%, and they do.
+
+**Built (`outcome-selection-v2`, in `lib/sentinel/outcome-collector.ts`):**
+- The due, unrecorded (case, horizon) pairs are selected in SQL before the limit, instead of from the 400 oldest complete cases.
+- Order: never attempted first, oldest due date first; then oldest last attempt. Pairs in the 6-hour wait are skipped.
+- Unchanged: 8 pairs and 20 s per run, the 6-hour rule, the bar rules, the horizon calendar and the record formats. No new record kind.
+- Also fixed: bars are fetched per symbol from the earliest case date among the run's pairs. The new order no longer guarantees the oldest case comes first, and the old code fetched from the first pair seen, which could have given an older case a wrong entry date.
+
+**Query shape (measured with `scripts/outcome-workload.mjs`, constructed data):**
+- A per-pair version read 659,855,975 rows. D1's planner did not use the per-case expression indexes, so it scanned the owner's whole history for every pair.
+- A set-based version joined on the untyped case id read 892,704 rows. The join fell back to horizon only.
+- **The shipped shape** materialises the cases once and joins on one text key, "case id | horizon".
+
+**Rows read per outcome run (constructed):**
+- 30 days (96,380 rows, 2,880 complete cases): before 15,005 · after 21,122 (+41%) · alternative (read all cases, outcomes and attempts once, filter in code) 6,500.
+- 60 days (191,720 rows, 5,760 complete cases): before 15,193 · after 54,242 (+257%) · alternative 11,120 (−27%). The SQL version grows faster than the case count; the alternative grows about 2 rows per case.
+- The rise is the cost of reaching every case: about 7 rows per complete case per run, growing with the number of cases. The old query stopped after 400 cases.
+
+**Tests:**
+- Main today: 318 tests, 314 pass, 4 fail. The 4 are pre-existing and date-dependent (AGENTS known issue 9).
+- Branch: 323 tests, 319 pass, the same 4 fail.
+- New: 401 old cases + 1 newer due case is processed and existing records are unchanged; order and cooldown; fairness (30 failing pairs vs 1 fresh); a late outcome equals the on-time one, through the collector (including the bar-start fix) and in the pure rule.
+
+**Decision needed:**
+- (a) Ship the SQL-filtered version (+41% at 30 days).
+- (b) Ship the read-once-filter-in-code version (−57%; not "in the query" as item 1 asked).
+- (c) Ask for an index (not added, per the brief).
+
+## 2026-12-26 (later) — Claude Code (Opus): fix 1 shipped as the read-once version (founder decision)
+
+**Decision (founder, 2026-12-26):** use the read-once version. Do not ship the filter-in-SQL version, which read 41%–257% more.
+
+**Built (`outcome-selection-v2`):**
+- `dueOutcomePairs` reads every complete case, every outcome record and every attempt once (`OUTCOME_SELECTION_SQL`, existing partial indexes via `INDEXED BY`).
+- A pure `selectDuePairs` keeps due, unrecorded pairs not attempted in the last 6 hours, in this order: never attempted first by earliest due date, then oldest last attempt.
+- Kept: 8 pairs / 20 s, the 6-hour rule, the per-symbol earliest-date bar fetch, all record formats, and the 5 new tests.
+- `scripts/outcome-workload.mjs` (local, constructed, read-only towards production) now compares old against read-once only.
+
+**Rows read per outcome run (constructed):**
+- 2,880 complete cases: 15,005 before → 6,500 after.
+- 5,760 complete cases: 15,193 before → 11,120 after.
+- Linear in the number of cases; revisit if cases reach tens of thousands.
+
+**Tests:** 323 tests, 319 pass. The same 4 date-dependent decision-workflow tests fail as on main, now issue #53 (not fixed here). `tsc` clean, build OK.
+
+**Not verified:** production. After publishing, read `/api/selection-comparison?horizon=5`: the selected group's "due with no record" should fall towards 0 over a few hourly runs. Also read `/api/pipeline`.
