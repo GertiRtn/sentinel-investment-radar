@@ -106,3 +106,13 @@ test('wording: no banned word in anything the comparison returns (synthetic)',()
  const all=outs.flatMap(strings);assert.ok(all.length>50);assert.deepEqual(all.filter(s=>BANNED.test(s)),[]);
  assert.equal(excessAfterCosts(0.1,0.1),0);
 });
+
+test('an unavailable outcome (outcome-unavailable-v1) is its own count, never "no record", a gain or a loss (synthetic)',()=>{
+ const c=kase('selected',{createdAt:'2026-09-01T15:00:00.000Z'}),d=kase('selected',{createdAt:'2026-09-02T15:00:00.000Z'});
+ const attempts=[{caseId:c.id,horizon:5,attempts:8,lastAttemptAt:'2026-10-20T00:00:00.000Z',lastMessage:'No IEX bars returned for this stock in the date range.'},
+  {caseId:d.id,horizon:5,attempts:8,lastAttemptAt:'2026-10-20T00:00:00.000Z',lastMessage:'Historical bar source unavailable (HTTP 503).'}];
+ const r=selectionComparison({cases:[c,d],outcomes:[],attempts,horizon:5,now:NOW});
+ assert.equal(r.groups.selected.unavailable,1);assert.equal(r.groups.selected.dueNoRecord,1,'a provider failure is still "due with no record"');assert.equal(r.groups.selected.used,0);
+ assert.equal(r.cases.find(x=>x.caseId===c.id).outcome,'unavailable');assert.match(r.cases.find(x=>x.caseId===c.id).reason,/No IEX bars/);
+ assert.ok(r.assumptions.some(x=>/outcome-unavailable-v1/.test(x)));
+});

@@ -334,6 +334,54 @@ await test('outcome fairness: many permanently failing older pairs do not starve
  await db.batch(st);
  const due=(await req('/due-pairs?limit=8','GET',undefined,owner)).data;assert.equal(due[0].caseId,'fair-new','the fresh pair comes first, ahead of 30 failing ones');assert.equal(due.length,8);
 });
+await test('final state (outcome-unavailable-v1): the 8th no-bars failure past due+14 days appends one record; attempts unchanged; the comparison counts it',async()=>{
+ const owner='final-owner',day=86400000,H=3600000,now=Date.now(),caseAt=new Date(now-40*day).toISOString();
+ const body={symbol:'NOBR',status:'complete',conclusion:'INVESTIGATE',decision:{version:'research-screen-v2'},identity:{cik:'0000000001',name:'Nobars Fixture Inc.'},event:{headline:'Nobars Fixture Inc. wins contract',publishedAt:caseAt},eventMatch:{version:'event-match-v2',level:'named_in_headline'},newsDirection:{version:'news-direction-v2',direction:'positive'}};
+ await db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'discovery_case',?)").bind('final-a',owner,caseAt,JSON.stringify(body)).run();
+ for(let k=0;k<7;k++)await db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'outcome_attempt',?)").bind('final-att-'+k,owner,new Date(now-(7+k*6)*H).toISOString(),JSON.stringify({caseId:'final-a',horizonIntervals:5,message:'Invalid historical bars.'})).run();
+ const before=(await db.prepare("SELECT id,body FROM signal_log WHERE owner=? AND kind='outcome_attempt' ORDER BY id").bind(owner).all()).results;
+ mock.get('https://data.alpaca.markets').intercept({path:/^\/v2\/stocks\/NOBR\/bars\?/}).reply(200,JSON.stringify({bars:null,symbol:'NOBR',next_page_token:null}));
+ const days=Array.from({length:39},(_,i)=>new Date(Date.parse(caseAt)+(i+1)*day).toISOString().slice(0,10));
+ mock.get('https://data.alpaca.markets').intercept({path:/^\/v2\/stocks\/SPY\/bars\?/}).reply(200,JSON.stringify({bars:days.map((d,i)=>({t:d+'T04:00:00Z',c:400+i})),next_page_token:null}));
+ const run=(await req('/observe-outcomes','POST',{},owner)).data;
+ const five=run.items.find(x=>x.horizonIntervals===5);assert.equal(five.status,'unavailable',JSON.stringify(run.items));assert.equal(five.attempts,8);assert.equal(five.detail,'No IEX bars returned for this stock in the date range.');
+ const twenty=run.items.find(x=>x.horizonIntervals===20);assert.equal(twenty.status,'pending','the 20-day pair has one attempt: no final state');
+ const rec=(await db.prepare("SELECT id,body FROM signal_log WHERE owner=? AND kind='outcome_unavailable'").bind(owner).all()).results;assert.equal(rec.length,1);
+ const b=JSON.parse(rec[0].body);assert.equal(b.version,'outcome-unavailable-v1');assert.equal(b.caseId,'final-a');assert.equal(b.horizonIntervals,5);assert.equal(b.attempts,8);assert.match(b.reason,/^No IEX bars returned/);assert.match(b.note,/never counted as a gain, a loss or a pass/);
+ const after=new Map((await db.prepare("SELECT id,body FROM signal_log WHERE owner=? AND kind='outcome_attempt'").bind(owner).all()).results.map(r=>[r.id,r.body]));
+ for(const r of before)assert.equal(after.get(r.id),r.body,'attempt record unchanged');assert.equal(after.size,before.length+2,'one new attempt per pair, nothing edited');
+ await assert.rejects(db.prepare("UPDATE signal_log SET body='{}' WHERE id=?").bind(rec[0].id).run(),/immutable/);
+ assert.equal((await db.prepare("SELECT COUNT(*) n FROM signal_log WHERE owner=? AND kind='discovery_outcome'").bind(owner).first()).n,0,'never an outcome value');
+ const cmp=(await req('/selection-comparison?horizon=5','GET',undefined,owner)).data;const g=cmp.groups;
+ assert.equal(g.selected.unavailable+g.notSelected.unavailable,1);assert.equal(g.selected.dueNoRecord+g.notSelected.dueNoRecord,0,'not folded into "no record"');
+});
+await test('final state: a final pair is no longer selected; a provider failure or a pair not yet 14 days past due stays selected',async()=>{
+ const owner='final-sel',day=86400000,H=3600000,now=Date.now(),NB='No IEX bars returned for this stock in the date range.';
+ const ins=(id,age,msg,lastAgoMs)=>[db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'discovery_case',?)").bind(id,owner,new Date(now-age*day).toISOString(),JSON.stringify({symbol:id.toUpperCase().replace(/-/g,''),status:'complete'})),
+  ...Array.from({length:8},(_,k)=>db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'outcome_attempt',?)").bind(`${id}-att-${k}`,owner,new Date(now-lastAgoMs-k*6*H).toISOString(),JSON.stringify({caseId:id,horizonIntervals:5,message:msg})))];
+ await db.batch([...ins('fx',40,NB,day),...ins('fy',40,'Historical bar source unavailable (HTTP 503).',day),...ins('fz',20,NB,day)]);
+ const due=(await req('/due-pairs?limit=20','GET',undefined,owner)).data.map(p=>p.caseId+'|'+p.horizon);
+ assert.ok(!due.includes('fx|5'),'final: not selected');assert.ok(due.includes('fx|20'),'the same case\'s other horizon is unaffected');
+ assert.ok(due.includes('fy|5'),'provider failures never make a pair final');assert.ok(due.includes('fz|5'),'8 attempts but not yet 14 days after due: still retried');
+});
+await test('final state: temporary failures (too few bars in a holiday week) still succeed on a later retry before the threshold',async()=>{
+ const owner='final-tmp',day=86400000,H=3600000,now=Date.now(),caseAt=new Date(now-25*day).toISOString();
+ await db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'discovery_case',?)").bind('tmp-a',owner,caseAt,JSON.stringify({symbol:'HOLI',status:'complete'})).run();
+ for(let k=0;k<3;k++)await db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'outcome_attempt',?)").bind('tmp-att-'+k,owner,new Date(now-(7+k*6)*H).toISOString(),JSON.stringify({caseId:'tmp-a',horizonIntervals:5,message:'Fewer than 6 matching completed IEX daily bars are available.'})).run();
+ const days=Array.from({length:24},(_,i)=>new Date(Date.parse(caseAt)+(i+1)*day).toISOString().slice(0,10));
+ for(const t of ['HOLI','SPY'])mock.get('https://data.alpaca.markets').intercept({path:new RegExp('^/v2/stocks/'+t+'/bars\\?')}).reply(200,JSON.stringify({bars:days.map((d,i)=>({t:d+'T04:00:00Z',c:t==='SPY'?400:30+i})),next_page_token:null}));
+ const run=(await req('/observe-outcomes','POST',{},owner)).data;assert.deepEqual(run.items.map(x=>[x.status,x.horizonIntervals]),[['observed',5]]);
+ assert.equal((await db.prepare("SELECT COUNT(*) n FROM signal_log WHERE owner=? AND kind='outcome_unavailable'").bind(owner).first()).n,0);
+});
+await test('final state: a provider outage at the threshold never makes a pair final',async()=>{
+ const owner='final-503',day=86400000,H=3600000,now=Date.now(),caseAt=new Date(now-25*day).toISOString();
+ await db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'discovery_case',?)").bind('out-a',owner,caseAt,JSON.stringify({symbol:'OUTG',status:'complete'})).run();
+ for(let k=0;k<7;k++)await db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'outcome_attempt',?)").bind('out-att-'+k,owner,new Date(now-(7+k*6)*H).toISOString(),JSON.stringify({caseId:'out-a',horizonIntervals:5,message:'No IEX bars returned for this stock in the date range.'})).run();
+ mock.get('https://data.alpaca.markets').intercept({path:/^\/v2\/stocks\/OUTG\/bars\?/}).reply(503,'busy');
+ // The stock's own request fails first, so SPY is never requested (an unused SPY mock would leak into later tests).
+ const run=(await req('/observe-outcomes','POST',{},owner)).data;assert.equal(run.items[0].status,'pending');assert.match(run.items[0].detail,/HTTP 503/);
+ assert.equal((await db.prepare("SELECT COUNT(*) n FROM signal_log WHERE owner=? AND kind='outcome_unavailable'").bind(owner).first()).n,0);
+});
 await test('a late outcome is computed from the case\'s own date and equals the on-time one; bars start at each symbol\'s earliest case',async()=>{
  const day=86400000,now=Date.now(),D=n=>new Date(now-n*day).toISOString();
  // Two cases on the same symbol, both due in one run: the newer one never attempted (so first), the older one attempted before.
