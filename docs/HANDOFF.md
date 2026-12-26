@@ -949,3 +949,32 @@ Measured locally on synthetic data (`signal_log` shaped like production: 6 KB ca
 - `tsc` clean, build OK.
 
 **Not verified:** the Site, real D1 row counts, real stage times, and the platform's request limit.
+
+## 2026-12-26 — Claude Code (Opus): fix 1, outcome scan selection (STOPPED for the founder's decision: rows read rose more than 10%)
+
+**Baseline:** main 91f4645 (#52 merged). Branch `outcome-scan-selection`, pushed, **no PR**: the brief says to stop for a decision if rows read rise more than 10%, and they do.
+
+**Built (`outcome-selection-v2`, in `lib/sentinel/outcome-collector.ts`):**
+- The due, unrecorded (case, horizon) pairs are selected in SQL before the limit, instead of from the 400 oldest complete cases.
+- Order: never attempted first, oldest due date first; then oldest last attempt. Pairs in the 6-hour wait are skipped.
+- Unchanged: 8 pairs and 20 s per run, the 6-hour rule, the bar rules, the horizon calendar and the record formats. No new record kind.
+- Also fixed: bars are fetched per symbol from the earliest case date among the run's pairs. The new order no longer guarantees the oldest case comes first, and the old code fetched from the first pair seen, which could have given an older case a wrong entry date.
+
+**Query shape (measured with `scripts/outcome-workload.mjs`, constructed data):**
+- A per-pair version read 659,855,975 rows. D1's planner did not use the per-case expression indexes, so it scanned the owner's whole history for every pair.
+- A set-based version joined on the untyped case id read 892,704 rows. The join fell back to horizon only.
+- **The shipped shape** materialises the cases once and joins on one text key, "case id | horizon".
+
+**Rows read per outcome run (constructed):**
+- 30 days (96,380 rows, 2,880 complete cases): before 15,005 · after 21,122 (+41%) · alternative (read all cases, outcomes and attempts once, filter in code) 6,500.
+- The rise is the cost of reaching every case: about 7 rows per complete case per run, growing with the number of cases. The old query stopped after 400 cases.
+
+**Tests:**
+- Main today: 318 tests, 314 pass, 4 fail. The 4 are pre-existing and date-dependent (AGENTS known issue 9).
+- Branch: 323 tests, 319 pass, the same 4 fail.
+- New: 401 old cases + 1 newer due case is processed and existing records are unchanged; order and cooldown; fairness (30 failing pairs vs 1 fresh); a late outcome equals the on-time one, through the collector (including the bar-start fix) and in the pure rule.
+
+**Decision needed:**
+- (a) Ship the SQL-filtered version (+41% at 30 days).
+- (b) Ship the read-once-filter-in-code version (−57%; not "in the query" as item 1 asked).
+- (c) Ask for an index (not added, per the brief).

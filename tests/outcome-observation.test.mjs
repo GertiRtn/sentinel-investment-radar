@@ -16,3 +16,12 @@ test('horizons and their waiting periods',()=>{
  assert.deepEqual([...OUTCOME_HORIZONS],[5,20,60,120]);
  assert.deepEqual(OUTCOME_HORIZONS.map(horizonWaitDays),[8,29,85,169],'5 keeps its original 8-day wait');
 });
+test('a late computation equals the on-time one: same case date and horizon, extra later bars change nothing',()=>{
+ const days=Array.from({length:120},(_,i)=>new Date(Date.UTC(2026,0,2)+i*86400000).toISOString().slice(0,10));
+ const stock=bars(days.map((d,i)=>[d,30+i*0.7])),spy=bars(days.map((d,i)=>[d,400+i*0.2])),caseAt='2026-01-01T15:00:00Z';
+ for(const h of [5,20,60]){
+  const onTimeAsOf=days[h+1]+'T13:00:00Z',lateAsOf=days[119]+'T13:00:00Z';
+  const cut=b=>({bars:b.bars.filter(x=>x.t.slice(0,10)<onTimeAsOf.slice(0,10))});
+  assert.deepEqual(compareForwardBars(stock,spy,caseAt,lateAsOf,h),compareForwardBars(cut(stock),cut(spy),caseAt,onTimeAsOf,h),'horizon '+h);
+ }
+});
