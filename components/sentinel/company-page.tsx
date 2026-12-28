@@ -77,14 +77,14 @@ function PriceCard({ p, symbol }: { p: any; symbol: string }) {
   );
 }
 
-function KeyFigures({ rows }: { rows: any[] }) {
+function KeyFigures({ rows, figures }: { rows: any[]; figures?: string }) {
   return (
     <Card label="Key figures">
-      <div className="mb-3 flex items-center justify-between"><h2 className="text-base font-semibold">Key figures</h2><span className="text-xs text-muted-foreground">Reported, not estimated</span></div>
+      <div className="mb-3 flex items-center justify-between"><h2 className="text-base font-semibold">Key figures</h2><span className="text-xs text-muted-foreground">Reported, not estimated{figures ? ` · ${figures}` : ""}</span></div>
       <dl className="divide-y divide-border">{rows.map(f => (
         <div key={f.metric} className="figure-row">
           <div className="min-w-0"><dt className="text-sm">{f.label}<InfoTip text={f.help} /></dt>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">{f.value !== null ? <>{f.periodEnd ? `${f.metric === "pe" ? "EPS for year to" : "Year to"} ${day(f.periodEnd)}` : ""}{f.changeNote ? `${f.periodEnd ? " · " : ""}${f.changeNote}` : ""}{f.source?.url ? <> · <a className="underline" href={f.source.url} target="_blank" rel="noreferrer">{f.source.form} filed {f.source.filed}</a></> : ""}</> : f.reason}</p></div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">{f.value !== null ? <>{f.periodEnd ? `${f.metric === "pe" ? "EPS for year to" : "Year to"} ${day(f.periodEnd)}` : ""}{f.changeNote ? `${f.periodEnd ? " · " : ""}${f.changeNote}` : ""}{f.source?.url ? <> · <a className="underline" href={f.source.url} target="_blank" rel="noreferrer">{f.source.form} filed {f.source.filed}</a></> : ""}</> : f.reason}</p>{f.selectionNote && <p className="text-[11px] leading-relaxed text-amber-200/80">{f.selectionNote}</p>}</div>
           <dd className="shrink-0 text-right">{f.value === null ? <Unknown why={f.reason} /> : <><span className="text-[23px] font-semibold tabular-nums">{f.unit === "x" ? f.value.toFixed(1) : money(f.value)}</span>{typeof f.changePct === "number" && <div className="text-xs">{move(f.changePct)}</div>}</>}</dd>
         </div>))}</dl>
     </Card>
@@ -209,7 +209,7 @@ export function CompanyPageView({ symbol }: { symbol: string }) {
         <div className="company-grid">
           <div className="min-w-0 space-y-6">
             <PriceCard p={p} symbol={symbol} />
-            <KeyFigures rows={d.keyFigures} />
+            <KeyFigures rows={d.keyFigures} figures={d.figures} />
             <DataChecks v={d.dataChecks} />
             <Financials f={d.financials} />
             <ImpliedExpectationsPanel symbol={symbol} />

@@ -97,7 +97,7 @@ test('dry run (pure): counts per check, examples capped at five ids, figures as 
   {id:'mux-early',asOf:'2026-03-01T00:00:00.000Z',entityId:'sec:mux'},{id:'mcy-1',asOf:AS_OF,entityId:'sec:mcy'},{id:'none',asOf:AS_OF,entityId:null},{id:'gone',asOf:AS_OF,entityId:'sec:zzz'}];
  const r=dataCheckDryRun(cases,entities,AS_OF);
  assert.equal(r.version,'data-check-dry-run-v1');assert.equal(r.checksVersion,'data-checks-v1');
- assert.deepEqual(r.cases,{read:11,examined:9,noSecCompany:1,companyNotRead:1});
+ assert.deepEqual(r.cases,{read:11,examined:9,noSecCompany:1,companyNotRead:1,byFigureSelection:{'figure-selection-v1':9}});
  assert.equal(r.checks.C1.flagged,7,'mux-early was assessed before the 10-Q was filed');assert.equal(r.checks.C1.checked,9);
  assert.deepEqual(r.checks.C1.examples,['mux-0','mux-1','mux-2','mux-3','mux-4']);assert.equal(r.checks.C3.flagged,7);
  assert.equal(r.checks.C5.flagged,1);assert.deepEqual(r.checks.C5.examples,['mcy-1']);assert.equal(r.checks.C2.notApplicable,1);

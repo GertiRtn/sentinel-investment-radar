@@ -5,6 +5,7 @@ import {companyFile} from '@/lib/sentinel/edgar';
 import {buildEvidencePack,modelPayload} from '@/lib/sentinel/evidence-pack';
 import {runResearchTeam,RESEARCH_TEAM_VERSION,RESEARCH_DEFAULT_MODEL,RESEARCH_ALLOWED_MODELS} from '@/lib/sentinel/research-team';
 import {z} from 'zod';
+import {TAG_LIST_V1,caseFigureSelection} from '@/lib/sentinel/financial';
 export const dynamic='force-dynamic';
 
 type TeamEnv={RESEARCH_TEAM_ENABLED?:string;NVIDIA_API_KEY?:string;RESEARCH_MODEL?:string};
@@ -44,7 +45,7 @@ export async function POST(request:Request){try{
 
  // Evidence as Sentinel held it when the case was assessed: filed AND recorded by then.
  const asOf=String(kase.createdAt);let figures:any[]=[],quarterly:any[]=[];const loadNotes:string[]=[];
- if(kase.identity?.cik){try{const file=await companyFile('sec:'+kase.identity.cik,asOf,'recorded',owner);figures=file.figures;quarterly=file.quarterlyFigures;}catch{loadNotes.push('SEC figures could not be loaded for this run.');}}
+ if(kase.identity?.cik){try{const file=await companyFile('sec:'+kase.identity.cik,asOf,'recorded',owner,TAG_LIST_V1,caseFigureSelection(kase));figures=file.figures;quarterly=file.quarterlyFigures;}catch{loadNotes.push('SEC figures could not be loaded for this run.');}}
  const pack=buildEvidencePack({caseId,kase,figures,quarterlyFigures:quarterly,asOf,recordedBy:asOf});pack.missing.push(...loadNotes);
  const packHash=await hash(JSON.stringify(pack));
  const result=await runResearchTeam(pack,config());

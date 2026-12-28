@@ -15,8 +15,8 @@ const CASE_LIMIT=5000,COMPANY_LIMIT=300,CHUNK=50;
  */
 export async function GET(request:Request){try{
  const owner=await identity(request),now=iso(),db=database();
- const rows=(await db.prepare(`SELECT id,created_at,json_extract(body,'$.identity.cik') cik FROM signal_log WHERE owner=? AND kind='discovery_case' ORDER BY created_at DESC,id DESC LIMIT ${CASE_LIMIT}`).bind(owner).all<{id:string;created_at:string;cik:unknown}>()).results;
- const cases=rows.map(r=>({id:String(r.id),asOf:String(r.created_at),entityId:/^\d{10}$/.test(String(r.cik??''))?'sec:'+r.cik:null}));
+ const rows=(await db.prepare(`SELECT id,created_at,json_extract(body,'$.identity.cik') cik,json_extract(body,'$.figureSelection') fsel FROM signal_log WHERE owner=? AND kind='discovery_case' ORDER BY created_at DESC,id DESC LIMIT ${CASE_LIMIT}`).bind(owner).all<{id:string;created_at:string;cik:unknown;fsel:unknown}>()).results;
+ const cases=rows.map(r=>({id:String(r.id),asOf:String(r.created_at),entityId:/^\d{10}$/.test(String(r.cik??''))?'sec:'+r.cik:null,figureSelection:typeof r.fsel==='string'?r.fsel:null}));
  const all=[...new Set(cases.map(c=>c.entityId).filter((x):x is string=>!!x))],ids=all.slice(0,COMPANY_LIMIT);
  const entities=new Map<string,DryRunEntity>(ids.map(id=>[id,{sic:null,facts:[],successfulReads:[]}]));
  const metrics=DATA_CHECK_RULES.metrics as readonly string[];

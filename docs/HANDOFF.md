@@ -1043,3 +1043,55 @@ Measured locally on synthetic data (`signal_log` shaped like production: 6 KB ca
 - the pure dry run;
 - a Miniflare route test for the case view, the company page and the dry run, with nothing written.
 `tsc` clean, build OK.
+
+## 2026-12-28 — Claude Code (Opus): fix 4 (figure-selection-v2) STOPPED at the before/after check
+
+**Baseline:** main 6628f5e (#54–#56 merged). Branch `figure-selection-v2` pushed, **no PR**: the brief says to stop if any figure other than MUX net income and MCY revenue changes, and some do.
+
+**Built so far (untested beyond `tsc`):**
+- `figure-selection-v2` in `financial.ts` (`selectFactsV2`, `FIGURE_SELECTION_RULES`, `caseFigureSelection`; `derive`/`companyFile` take a selection, default v1).
+- New cases store `figureSelection`. The case view, investment case and research team follow each case's stored version (absent = v1).
+- The selection note reaches the evidence pack.
+- The data-check dry run uses each case's version.
+- `/api/selection-comparison` counts figure versions apart.
+- Company page, decision workflow, criteria and filing explanation are unchanged (v1).
+
+**Before/after (14 Phase 1 companies, real SEC companyfacts fetched 2026-12-28, xbrl-tags-v1), latest two annual periods:**
+- **Expected:** MUX net income 2025 −1,259,000 (10-Q 2026-05-06) → +34,434,000 (10-K 2026-03-17); MCY revenue 2025 29.6M → 5,992,468,000.
+- **Also changed:**
+  - MCY revenue 2024: 25.2M → 5,475,633,000 (same rule).
+  - Derived MCY gross margin 2024/2025 and MUX cash conversion 2025 (null → 0.20). These are used only by `components/sentinel/company-research.tsx`, not by cases.
+
+**Older periods:**
+- MCY revenue 2018–2023: same rule.
+- **HL FY2018:** net income −26,751,000 → −26,563,000 and diluted EPS −0.063 → −0.06. The v1 values come from a 10-Q filed 2021-11-05 (2021 Q3) that restates FY2018; v2 goes back to the 10-K's original values.
+- 11 other companies: no change.
+
+**Data-check flags:** v1 MCY C5, MUX C1+C3; v2 none. No other company flags under either.
+
+Waiting for the founder's decision.
+
+## 2026-12-28 (later) — Claude Code (Opus): fix 4 continued after the founder's decision
+
+**Founder decision:**
+- Accept every extra change in the before/after table; no rule to keep quarterly restatements (listed as a known limit).
+- Move the company page and filing explanation to v2.
+- Keep the decision workflow and kill criteria on v1, labelled "figures: v1".
+
+**Checked first:** neither the company page nor the filing explanation feeds a stored case, outcome, experiment or comparison. The company page writes only the shared price archive; the filing explanation archives the SEC document it reads and returns its text.
+
+**Built on top of the WIP commit:**
+- Company page and filing explanation read v2 ("figures: v2"; the selection note is shown under the Key figures row).
+- Decision workflow (`impliedFor` sources, `compareFor`), kill criteria (`criteria.ts`, `/api/criteria`, `/api/following`) pass v1 explicitly and return/show "figures: v1".
+
+**Tests:** 344, 340 pass; the same 4 known failures (issue #53), identical failure messages on main and the branch. New:
+- `tests/figure-selection.test.mjs` (5);
+- two Miniflare tests: new versus old case for MUX- and MCY-shaped companies, the company page matching the new case, the dry run per version, and "figures: v1" on the v1 surfaces.
+- The data-checks route test now expects the company page to show no flag for the MUX shape. That is the decided change.
+
+**Rows read (`scripts/figure-selection-workload.mjs`, real SEC companyfacts and submissions, local Miniflare, main versus branch):** identical.
+- MUX: 7,163 per assessment company file; 7,166 case view; 14,333 company page.
+- MCY: 6,544; 6,548; 13,098.
+- AAPL: 9,157; 9,162; 18,327.
+
+PR opened, not merged.

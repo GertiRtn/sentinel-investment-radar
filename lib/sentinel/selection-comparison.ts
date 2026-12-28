@@ -18,6 +18,8 @@ const SCREEN_V2 = 'research-screen-v2';
 export type CompareCase = {
   id: string; symbol: string; createdAt: string; status: string; conclusion: string; screenVersion: string | null; matchLevel: string;
   direction: string; label: { version: string; source: 'stored' | 'computed'; storedVersion: string | null };
+  /** Figure-selection version the case was assessed with (absent on a stored case = figure-selection-v1). */
+  figureSelection?: string;
 };
 export type OutcomeRow = {
   caseId: string; symbol: string; horizonIntervals?: number | null; entryDate: unknown; exitDate: unknown;
@@ -85,6 +87,7 @@ export function selectionComparison(input: { cases: CompareCase[]; outcomes: Out
   const wrongCompany = v2.filter(c => c.status === 'complete' && c.matchLevel === 'name_conflict');
   const included = v2.filter(c => c.status === 'complete' && c.matchLevel !== 'name_conflict');
   const labelVersions = tally(included.map(c => c.label.version));
+  const figureOf = (c: CompareCase) => c.figureSelection ?? 'figure-selection-v1', figureVersions = tally(included.map(figureOf));
 
   const ids = new Set(included.map(c => c.id)), byCase = new Map<string, OutcomeRow[]>();
   let otherHorizon = 0, notInUniverse = 0;
@@ -94,12 +97,12 @@ export function selectionComparison(input: { cases: CompareCase[]; outcomes: Out
     byCase.set(o.caseId, [...(byCase.get(o.caseId) ?? []), o]);
   }
 
-  type Row = { caseId: string; symbol: string; createdAt: string; group: Group; conclusion: string; direction: string; labelVersion: string; labelSource: string; storedLabelVersion: string | null;
+  type Row = { caseId: string; symbol: string; createdAt: string; group: Group; conclusion: string; direction: string; labelVersion: string; labelSource: string; storedLabelVersion: string | null; figureSelection: string;
     outcome: 'used' | 'not_yet_due' | 'due_no_record' | 'unavailable' | 'rejected' | 'overlap_left_out'; reason: string | null; entryDate: string | null; exitDate: string | null };
   const rows: Row[] = [], valid: Used[] = [];
   for (const c of included) {
     const group: Group = meetsIdeaRules(c as any) ? 'selected' : 'not_selected', os = byCase.get(c.id) ?? [];
-    const base = { caseId: c.id, symbol: c.symbol, createdAt: c.createdAt, group, conclusion: c.conclusion, direction: c.direction, labelVersion: c.label.version, labelSource: c.label.source, storedLabelVersion: c.label.storedVersion, entryDate: null, exitDate: null };
+    const base = { caseId: c.id, symbol: c.symbol, createdAt: c.createdAt, group, conclusion: c.conclusion, direction: c.direction, labelVersion: c.label.version, labelSource: c.label.source, storedLabelVersion: c.label.storedVersion, figureSelection: figureOf(c), entryDate: null, exitDate: null };
     if (!os.length) {
       // Final state (outcome-unavailable-v1): counted on its own, never as a gain, a loss, a pass or 'no record'.
       const a = tried.get(c.id);
@@ -128,6 +131,8 @@ export function selectionComparison(input: { cases: CompareCase[]; outcomes: Out
     const rs = rows.filter(r => r.group === g), used = kept.filter(u => u.group === g);
     return {
       cases: rs.length, used: used.length,
+      // Old and new figure-selection versions shown apart (counts only).
+      byFigureSelection: { cases: tally(rs.map(r => r.figureSelection)), used: tally(used.map(u => figureOf(u.c))) },
       notYetDue: rs.filter(r => r.outcome === 'not_yet_due').length, dueNoRecord: rs.filter(r => r.outcome === 'due_no_record').length, unavailable: rs.filter(r => r.outcome === 'unavailable').length,
       rejected: tally(rs.filter(r => r.outcome === 'rejected').map(r => r.reason!)), overlapLeftOut: rs.filter(r => r.outcome === 'overlap_left_out').length,
       companies: new Set(used.map(u => u.c.symbol)).size, entryDates: new Set(used.map(u => u.entryDate)).size,
@@ -143,6 +148,7 @@ export function selectionComparison(input: { cases: CompareCase[]; outcomes: Out
   const status = mixed ? 'mixed_label_versions' : short.length ? 'counts_only' : 'computed';
   const missing = mixed ? [`Cases carry more than one news-direction version (${Object.entries(labelVersions).map(([v, n]) => `${v}: ${n}`).join(', ')}). Groups built with different label versions are not pooled.`]
     : short.map(([g, n]) => `${g}: ${n} usable outcome${n === 1 ? '' : 's'} at ${horizon} trading-day intervals; ${MIN_PER_GROUP} needed.`);
+  if (Object.keys(figureVersions).length > 1) missing.push(`Cases were assessed with more than one figure-selection version (${Object.entries(figureVersions).map(([v, n]) => `${v}: ${n}`).join(', ')}). Counts per version are shown in each group; returns are not split by version.`);
   if (input.truncated) missing.push('The case read hit its row limit: the oldest screen-v2 cases are not included.');
 
   let result: any = null;
@@ -153,7 +159,7 @@ export function selectionComparison(input: { cases: CompareCase[]; outcomes: Out
 
   return {
     version: SELECTION_COMPARISON_VERSION, statsVersion: STATS_VERSION, ideaRule: IDEA_SELECT_VERSION, horizonIntervals: horizon, generatedAt: now, status,
-    minimumPerGroup: MIN_PER_GROUP, labelVersions, missing,
+    minimumPerGroup: MIN_PER_GROUP, labelVersions, figureVersions, missing,
     universe: { cases: all.length + (input.olderScreenCount ?? 0), olderScreen, tickerNotMatched: unmatched.length, probableWrongCompany: wrongCompany.length, compared: included.length, truncated: !!input.truncated },
     outcomes: { read: input.outcomes.length, otherHorizon, outsideCompared: notInUniverse },
     groups, crossGroupOverlaps, result,
