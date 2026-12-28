@@ -1095,3 +1095,32 @@ Waiting for the founder's decision.
 - AAPL: 9,157; 9,162; 18,327.
 
 PR opened, not merged.
+
+## 2026-12-28 — Claude Code (Opus): fix 5, outcome batch size (`outcome-batch-v2`)
+
+**Why:** in the live read, about 2,610 outcome pairs were due with no record. Runs did at most 8 pairs and used 1–4 s of their 20 s.
+
+**Built (`lib/sentinel/outcome-collector.ts`, `OUTCOME_BATCH`):**
+- Up to 24 pairs per run.
+- The 20 s budget is a hard ceiling: no new pair starts with under 3 s left, and every bar request shares one deadline 1.5 s before the end. Both values are protective, not measured.
+- A pair cut off by the budget records nothing (status `stopped`) and is picked again next run.
+- The shared Alpaca pause is read before each pair and stops new pairs (nothing sent, nothing recorded).
+- An HTTP 429 in the run stops the rest. The 429 is still an ordinary failed attempt, and the outcome step still does not set the shared pause, so backoff behaviour is unchanged.
+- A run stopped with pairs left reports `partial`.
+- Unchanged: selection and order, the 6-hour wait, failure and unavailable rules, record formats, values and horizons.
+
+**Bar requests:** at most 25 per run (24 symbols + SPY), was 9.
+
+**Rows read per whole run** (`scripts/outcome-batch-workload.mjs`, constructed 30 days, 2,880 complete cases, local Miniflare, real code):
+- main: 6,500;
+- branch: 6,524 (+0.4%: one pause-row read per pair).
+- The 60-day construction did not finish within 15 minutes and was not measured.
+
+**Tests:** three new route tests:
+- 24 pairs in selection order with 25 requests;
+- the budget stops new pairs, and a request open at the deadline is cut off with no attempt and stays within the budget;
+- the pause stops new pairs, and a 429 stops the rest.
+
+**Live check:** `/api/selection-comparison?horizon=5` `dueNoRecord` should fall about 3× faster. Look at the outcomes stage's `elapsedMs` in `/api/pipeline` too.
+
+PR opened, not merged.
