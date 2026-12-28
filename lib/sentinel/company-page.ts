@@ -9,6 +9,7 @@ import { notChecked, STATE_LABEL } from './event-verify';
 import { caseNewsDirection } from './news-direction';
 import { verifiedParty } from './verified-party';
 import { freeCashFlow } from './free-cash-flow';
+import { FIGURE_SELECTION_V1, figuresLabel } from './financial';
 
 export const COMPANY_PAGE_VERSION = 'company-page-v2'; // v2 (2026-11-25): free cash flow from freeCashFlow() (capex-tags-v3), shared with the price card
 export const RANGES = { '1M': 21, '6M': 126, '1Y': 252 } as const;
@@ -62,7 +63,8 @@ export function keyFigures(kase: any, figures: Fig[], cik: string | null) {
     if (!cur) return { metric, label, help, value: null, unit: 'USD', periodEnd: null, changePct: null, changeNote: null, source: null, reason: 'Not reported in the SEC figures Sentinel has.' };
     const comparable = prev && yearApart(prev.period_end, cur.period_end) && (prev.value as number) > 0;
     return { metric, label, help, value: cur.value, unit: 'USD', periodEnd: cur.period_end, changePct: comparable ? ((cur.value as number) / (prev!.value as number) - 1) * 100 : null,
-      changeNote: comparable ? `vs year to ${prev!.period_end}` : prev ? 'No like-for-like change (different period length or a non-positive base).' : 'No earlier year to compare.', source: src(cur, cik), reason: null };
+      changeNote: comparable ? `vs year to ${prev!.period_end}` : prev ? 'No like-for-like change (different period length or a non-positive base).' : 'No earlier year to compare.', source: src(cur, cik), reason: null,
+      ...((cur as any).selectionNote ? { selectionNote: (cur as any).selectionNote } : {}) };
   };
   // The one shared function: the price card's base cash flow uses it too, so the two cannot disagree.
   const f = freeCashFlow(figures as any), help = 'Operating cash flow minus capital spending (purchases of property, plant and equipment), both reported for the same year in the same filing. Calculated by Sentinel.';
@@ -133,6 +135,8 @@ export function buildCompanyPage(input: {
     company: { name: input.entity?.name ?? latest?.identity?.name ?? null, cik, industryCode: input.entity?.sic ?? null, followed: input.followed },
     price, assessment, assessmentNote: assessment ? null : 'Sentinel has no research case for this company yet. Figures below come from SEC filings only.',
     directionalView: { available: false, text: 'Directional view: not available yet. It needs a validated rule and measured outcomes.' },
+    figureSelection: (input.figures.find(f => (f as any).figureSelection) as any)?.figureSelection ?? FIGURE_SELECTION_V1,
+    figures: figuresLabel((input.figures.find(f => (f as any).figureSelection) as any)?.figureSelection),
     keyFigures: keyFigures(latest, input.figures, cik), financials: financials(input.figures, input.quarterly, cik), figuresAsOf: input.figuresAsOf,
     events, positions: input.positions,
     footer: 'Research only · virtual money · not advice',

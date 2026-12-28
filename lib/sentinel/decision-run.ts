@@ -9,7 +9,7 @@ import {archivedDailyBars} from './daily-bars';
 import {closesOf} from './market-model';
 import {closeFromBars} from './last-close';
 import {closeInstant} from './case-context';
-import {latestShareCount,TAG_LIST_V5,type FinancialFact,type Figure} from './financial';
+import {latestShareCount,TAG_LIST_V5,FIGURE_SELECTION_V1,figuresLabel,type FinancialFact,type Figure} from './financial';
 import {practiceState,type PracticeTrade} from './practice';
 import {AUTO_POLICY} from './auto-practice';
 import {impliedExpectations,splitCheck,otherListings,type PriceInput,type SecState,type SplitCheck} from './implied-expectations';
@@ -53,7 +53,8 @@ export async function secFor(owner:string,entityId:string,asOf:string):Promise<S
  try{
   const ok=await db.prepare("SELECT 1 x FROM sec_run WHERE entity_id=? AND status='success' LIMIT 1").bind(entityId).first();
   if(!ok)return {state:'not_loaded'};
-  const file=await companyFile(entityId,asOf,'public',owner,TAG_LIST_V5);
+  // Decision workflow stays on figure-selection-v1 until decision-replay-v2 is approved; shown as "figures: v1".
+  const file=await companyFile(entityId,asOf,'public',owner,TAG_LIST_V5,FIGURE_SELECTION_V1);
   const shares=(await db.prepare("SELECT f.* FROM financial_fact f WHERE entity_id=? AND metric IN ('shares_outstanding','shares_outstanding_multiclass') AND known_from<=? AND EXISTS(SELECT 1 FROM sec_run s WHERE s.entity_id=f.entity_id AND s.status='success' AND s.raw_event_id=f.raw_event_id)").bind(entityId,asOf).all<FinancialFact>()).results;
   const claimFacts=(await db.prepare("SELECT f.* FROM financial_fact f WHERE entity_id=? AND metric IN ('nci','nci_redeemable','preferred','claim_unreadable') AND known_from<=? AND EXISTS(SELECT 1 FROM sec_run s WHERE s.entity_id=f.entity_id AND s.status='success' AND s.raw_event_id=f.raw_event_id)").bind(entityId,asOf).all<FinancialFact>()).results;
   const marker=await db.prepare('SELECT last_good_at FROM source_state WHERE source=?').bind(parserSource(entityId)).first<{last_good_at:string|null}>();
@@ -104,7 +105,7 @@ export async function impliedFor(owner:string,symbol:string,now=iso()){
  const ok=loaded(sec),split=ok?.shareFact&&price?await splitFor(symbol,ok.shareFact.period_end,b,now):undefined;
  let tickers:string[]=[];try{const t=JSON.parse(entity.tickers??'[]');if(Array.isArray(t))tickers=t.map(String);}catch{}
  const r=impliedExpectations({symbol,asOf:now,sic:entity.sic??null,figures:ok?.annual??[],shareFact:ok?.shareFact??null,price,sec:secState(sec),split,otherTickers:otherListings(symbol,tickers),claimFacts:ok?.claimFacts??[]});
- return {...r,company:{name:entity.name,cik:entity.cik,sic:entity.sic??null},sources:{secLastGoodAt:ok?.lastGoodAt??null,secRead:sec.state,secError:sec.state==='failed'?sec.error:null,tagList:ok?.tagList??null,priceError:'error' in b?b.error:b.last?null:'No completed IEX daily close in the last 5 days.',priceSessionDate:'error' in b?null:b.last?.sessionDate??null}};
+ return {...r,company:{name:entity.name,cik:entity.cik,sic:entity.sic??null},sources:{figureSelection:FIGURE_SELECTION_V1,figures:figuresLabel(FIGURE_SELECTION_V1),secLastGoodAt:ok?.lastGoodAt??null,secRead:sec.state,secError:sec.state==='failed'?sec.error:null,tagList:ok?.tagList??null,priceError:'error' in b?b.error:b.last?null:'No completed IEX daily close in the last 5 days.',priceSessionDate:'error' in b?null:b.last?.sessionDate??null}};
 }
 
 async function practiceOpen(owner:string,now:string){
@@ -126,7 +127,7 @@ export async function compareFor(owner:string,symbol:string,budgetCents:number,n
  let mandate=null;try{const m=mandateRow?JSON.parse(mandateRow.body):null;if(m&&Number.isFinite(m.reservePct)&&Number.isFinite(m.maxPositionPct))mandate={reservePct:m.reservePct,maxPositionPct:m.maxPositionPct};}catch{}
  const r=compareDecision({symbol,budgetCents,cashCents:p.cashCents,holdings,betas,mandate});
  const spyLast='error' in spy?null:spy.last;
- return {...r,preparedAt:now,practice:{sequence:p.sequence,cashCents:p.cashCents,open:p.open},marks,spyReference:spyLast?{close:spyLast.close,sessionDate:spyLast.sessionDate,rawEventId:spyLast.rawEventId}:null,
+ return {...r,figureSelection:FIGURE_SELECTION_V1,figures:figuresLabel(FIGURE_SELECTION_V1),preparedAt:now,practice:{sequence:p.sequence,cashCents:p.cashCents,open:p.open},marks,spyReference:spyLast?{close:spyLast.close,sessionDate:spyLast.sessionDate,rawEventId:spyLast.rawEventId}:null,
   valuation:'Holdings are valued at the last completed IEX daily close (one US exchange), not a live quote.',problems};
 }
 

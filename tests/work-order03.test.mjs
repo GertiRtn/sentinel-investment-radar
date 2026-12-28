@@ -476,7 +476,7 @@ await test('new unsaved research case derives a sourced price screen without sil
  const owner='screen-owner',at=new Date().toISOString(),entity='sec:0000000001',run=await db.prepare("SELECT raw_event_id FROM sec_run WHERE entity_id=? AND status='success' ORDER BY known_from DESC LIMIT 1").bind(entity).first();
  for(const [metric,tag,unit,value] of [['revenue','Revenues','USD',150],['eps_diluted','EarningsPerShareDiluted','USD/shares',5]])await db.prepare('INSERT INTO financial_fact(id,entity_id,metric,source_tag,value,unit,period_start,period_end,fiscal_year,fiscal_period,form,known_from,filed,accession,raw_event_id,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind('screen-'+metric,entity,metric,tag,value,unit,'2025-01-01','2025-12-31',2025,'FY','10-K','2026-02-01T23:59:59.999Z','2026-02-01','0000000001-26-000001',run.raw_event_id,at).run();
  const event={headline:'Fixture company 0000000001 reports quarterly results',url:'https://example.test/results',source:'Fixture',publishedAt:at,firstObservedAt:at,rawEventId:'fixture-news',analysis:{topics:['Earnings or financial results'],questions:[]},symbols:['FIX'],priority:'topic match'};await db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,body) VALUES(?,?,?,'discovery_candidate',?)").bind('screen-fixture',owner,at,JSON.stringify(event)).run();mock.get('https://paper-api.alpaca.markets').intercept({path:'/v2/assets/FIX'}).reply(200,JSON.stringify({symbol:'FIX',class:'us_equity',status:'active',name:'Fixture Company Common Stock',exchange:'NASDAQ'}));
- const runsBefore=(await db.prepare("SELECT COUNT(*) n FROM sec_run WHERE entity_id=?").bind(entity).first()).n;const result=(await req('/assess-discovery','POST',{},owner)).data;assert.equal((await db.prepare("SELECT COUNT(*) n FROM sec_run WHERE entity_id=?").bind(entity).first()).n,runsBefore);assert.equal(result.status,'complete',JSON.stringify(result));assert.equal(result.case.price.status,'indicative',JSON.stringify(result.case.price));assert.equal(result.case.conclusion,'INVESTIGATE');assert.equal(result.case.price.eps,5);assert.equal(result.case.price.epsRawId,run.raw_event_id);assert.equal((await db.prepare('SELECT COUNT(*) n FROM entity_watch WHERE owner=?').bind(owner).first()).n,0);
+ const runsBefore=(await db.prepare("SELECT COUNT(*) n FROM sec_run WHERE entity_id=?").bind(entity).first()).n;const result=(await req('/assess-discovery','POST',{},owner)).data;assert.equal(result.case.figureSelection,'figure-selection-v2','new cases record the figure-selection version');assert.equal(JSON.parse((await db.prepare('SELECT body FROM signal_log WHERE id=?').bind(result.caseId??result.case.id).first())?.body??'{}').figureSelection,'figure-selection-v2');assert.equal((await db.prepare("SELECT COUNT(*) n FROM sec_run WHERE entity_id=?").bind(entity).first()).n,runsBefore);assert.equal(result.status,'complete',JSON.stringify(result));assert.equal(result.case.price.status,'indicative',JSON.stringify(result.case.price));assert.equal(result.case.conclusion,'INVESTIGATE');assert.equal(result.case.price.eps,5);assert.equal(result.case.price.epsRawId,run.raw_event_id);assert.equal((await db.prepare('SELECT COUNT(*) n FROM entity_watch WHERE owner=?').bind(owner).first()).n,0);
 });
 await test('shadow reader runs after the batch, is stored, leaves the case unchanged and feeds the comparison',async()=>{
  const owner='shadow-owner',at=new Date().toISOString();
@@ -543,14 +543,50 @@ await test('data checks (data-checks-v1): MUX-shaped filings show C1 and C3 on t
  assert.deepEqual(ctx.dataChecks.flags.map(f=>f.id),['C1','C3'],JSON.stringify(ctx.dataChecks));assert.equal(ctx.dataChecks.checkedWith,'checked with data-checks-v1');
  assert.match(ctx.dataChecks.flags[0].text,/^Data check: reported earnings per share is positive but reported net income is a loss/);
  assert.equal(ctx.dataChecks.flags[1].sources[0].url,'https://www.sec.gov/Archives/edgar/data/777/000000077726000020/');
- const page=(await req('/company-page?symbol=DCF','GET',undefined,owner)).data;assert.deepEqual(page.dataChecks.flags.map(f=>f.id),['C1','C3']);
+ const page=(await req('/company-page?symbol=DCF','GET',undefined,owner)).data;assert.deepEqual(page.dataChecks.flags.map(f=>f.id),[],'company page reads figure-selection-v2 since 2026-12-28');assert.equal(page.figures,'figures: v2');
  const dry=await req('/data-checks-dry-run','GET',undefined,owner);assert.equal(dry.status,200,JSON.stringify(dry.data));
- assert.equal(dry.data.checksVersion,'data-checks-v1');assert.deepEqual(dry.data.cases,{read:2,examined:1,noSecCompany:1,companyNotRead:0});
+ assert.equal(dry.data.checksVersion,'data-checks-v1');assert.deepEqual(dry.data.cases,{read:2,examined:1,noSecCompany:1,companyNotRead:0,byFigureSelection:{'figure-selection-v1':1}});
  assert.equal(dry.data.checks.C1.flagged,1);assert.deepEqual(dry.data.checks.C1.examples,['dc-case']);assert.equal(dry.data.checks.C3.flagged,1);
  assert.equal(dry.data.checks.C2.checked,1);assert.equal(dry.data.checks.C2.flagged,0);assert.equal(dry.data.checks.C5.checked,1,'the figure used is total Revenues');
  for(const x of ['34434000','1259000','DCF','Datacheck'])assert.ok(!JSON.stringify(dry.data).includes(x),x);
  assert.equal((await req('/data-checks-dry-run','GET',undefined,'nobody')).data.cases.read,0,'owner-scoped');
  assert.equal(await count(),before,'nothing written');
+});
+await test('figure-selection-v2: a new MUX-shaped case and the company page show the 10-K net income; the old case keeps v1 and still flags; MCY shows total Revenues',async()=>{
+ const owner='dc-owner',cik='0000000777',entity='sec:'+cik,caseAt='2026-06-01T15:00:00.000Z';
+ const oldBody=(await db.prepare('SELECT body FROM signal_log WHERE id=?').bind('dc-case').first()).body;
+ const kase=(id,extra)=>({version:'discovery-case-v2',candidateId:id,symbol:'DCF',createdAt:caseAt,status:'complete',conclusion:'MONITOR',decision:{version:'research-screen-v2'},identity:{cik,name:'Datacheck Fixture Inc.'},event:{headline:'Datacheck Fixture Inc. signs contract',publishedAt:caseAt,source:'Fixture',analysis:{topics:['Contract or customer']}},...extra});
+ await db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,entity,body) VALUES(?,?,?,'discovery_case',?,?)").bind('dc-case-v2',owner,caseAt,entity,JSON.stringify(kase('dc-cand-2',{figureSelection:'figure-selection-v2'}))).run();
+ const ni=ctx=>ctx.business.find(r=>r.latest?.id?.startsWith('A:net_income:2025-12-31'))?.latest;
+ const oldCtx=(await req('/case-context?case=dc-case','GET',undefined,owner)).data,newCtx=(await req('/case-context?case=dc-case-v2','GET',undefined,owner)).data;
+ assert.equal(ni(oldCtx).value,-1259000,'old case: v1');assert.deepEqual(oldCtx.dataChecks.flags.map(f=>f.id),['C1','C3'],'old case still flags');
+ assert.equal(ni(newCtx).value,34434000,'new case: the 10-K value');assert.deepEqual(newCtx.dataChecks.flags,[],'new case: no C1/C3');assert.match(ni(newCtx).note,/quarterly report \(10-Q filed 2026-05-06\)/);
+ const page=(await req('/company-page?symbol=DCF','GET',undefined,owner)).data,pni=page.keyFigures.find(f=>f.metric==='net_income');
+ assert.equal(pni.value,ni(newCtx).value,'company page matches the new case');assert.match(pni.selectionNote,/annual filing's value/);
+ assert.equal((await db.prepare('SELECT body FROM signal_log WHERE id=?').bind('dc-case').first()).body,oldBody,'old case untouched');
+ // MCY shape on a second company.
+ const cik2='0000000778',e2='sec:'+cik2,raw='dc-raw',K='0000000778-26-000010';
+ await db.prepare('INSERT INTO entity(id,cik,name,tickers,exchanges,sic,created_at,raw_event_id) VALUES(?,?,?,?,?,?,?,?)').bind(e2,cik2,'Revenuetag Fixture Corp','["RTF"]','["Test"]','6331','2026-05-07T00:00:00.000Z',raw).run();
+ await db.prepare("INSERT INTO sec_run(id,entity_id,known_from,status,message,raw_event_id) VALUES(?,?,?,'success','fixture',?)").bind('dc-run-2',e2,'2026-05-07T00:00:00.000Z',raw).run();
+ const F=(metric,tag,value)=>db.prepare('INSERT INTO financial_fact(id,entity_id,metric,source_tag,value,unit,period_start,period_end,fiscal_year,fiscal_period,form,known_from,filed,accession,raw_event_id,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+  .bind([e2,tag,K].join(':'),e2,metric,tag,value,metric==='eps_diluted'?'USD/shares':'USD','2025-01-01','2025-12-31',2025,'FY','10-K','2026-02-17T23:59:59.999Z','2026-02-17',K,raw,'2026-05-07T00:00:00.000Z');
+ await db.batch([F('revenue','RevenueFromContractWithCustomerIncludingAssessedTax',29.6e6),F('revenue','Revenues',5992468000),F('net_income','NetIncomeLoss',467e6),F('eps_diluted','EarningsPerShareDiluted',8.43)]);
+ const mk=(id,fs)=>db.prepare("INSERT INTO signal_log(id,owner,created_at,kind,entity,body) VALUES(?,?,?,'discovery_case',?,?)").bind(id,owner,caseAt,e2,JSON.stringify({...kase(id,fs?{figureSelection:fs}:{}),symbol:'RTF',identity:{cik:cik2,name:'Revenuetag Fixture Corp'}}));
+ await db.batch([mk('rtf-old',null),mk('rtf-new','figure-selection-v2')]);
+ const rev=ctx=>ctx.business.find(r=>r.latest?.id?.startsWith('A:revenue:2025-12-31'))?.latest;
+ const o=(await req('/case-context?case=rtf-old','GET',undefined,owner)).data,n=(await req('/case-context?case=rtf-new','GET',undefined,owner)).data;
+ assert.equal(rev(o).value,29.6e6);assert.deepEqual(o.dataChecks.flags.map(f=>f.id),['C5']);
+ assert.equal(rev(n).value,5992468000);assert.deepEqual(n.dataChecks.flags,[]);assert.equal(rev(n).note,'Revenue taken from the total Revenues tag; another revenue tag was far smaller.');
+ const p2=(await req('/company-page?symbol=RTF','GET',undefined,owner)).data;assert.equal(p2.keyFigures.find(f=>f.metric==='revenue').value,rev(n).value,'company page matches the new case');
+ // The dry run checks each case with its own version.
+ const dry=(await req('/data-checks-dry-run','GET',undefined,owner)).data;
+ assert.deepEqual(dry.cases.byFigureSelection,{'figure-selection-v1':2,'figure-selection-v2':2});assert.deepEqual(dry.checks.C1.examples,['dc-case']);assert.deepEqual(dry.checks.C5.examples,['rtf-old']);
+});
+await test('v1 surfaces say "figures: v1": what the price assumes, kill criteria (Following and thesis checks)',async()=>{
+ const owner='dc-owner';
+ const ie=await req('/implied-expectations?symbol=DCF','GET',undefined,owner);assert.equal(ie.data.sources?.figures,'figures: v1',JSON.stringify(ie.data).slice(0,300));assert.equal(ie.data.sources.figureSelection,'figure-selection-v1');
+ const fo=(await req('/following','GET',undefined,owner)).data;assert.equal(fo.figures,'figures: v1');
+ const cr=(await req('/criteria','GET',undefined,owner)).data;assert.equal(cr.figures,'figures: v1');
 });
 await test('company page: read-only, owner-scoped, real records and archived prices; unknown when missing',async()=>{
  const owner='company-owner',caseId='discovery-case:company-fixture',day=86400000;

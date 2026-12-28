@@ -44,7 +44,7 @@ export function ImpliedExpectationsPanel({ symbol }: { symbol: string }) {
   </div>;
   return (
     <section aria-label="What the price assumes" className="company-card">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-base font-semibold">What the price assumes</h2><span className="text-[11px] text-muted-foreground">Illustrative assumptions</span></div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-base font-semibold">What the price assumes</h2><span className="text-[11px] text-muted-foreground">Illustrative assumptions{r?.sources?.figures ? ` · ${r.sources.figures}` : ""}</span></div>
       {r === undefined ? <p className="text-sm text-muted-foreground">Loading…</p> : !r ? <div className="state-box"><span className="unknown-pill">Unavailable</span><p className="mt-3 text-sm font-medium">{error || "Could not load."}</p></div> : <>
         {r.status === "unavailable" ? <div className="state-box">
           <span className="unknown-pill">Unavailable</span>

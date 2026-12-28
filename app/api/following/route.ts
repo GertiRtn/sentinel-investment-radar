@@ -3,6 +3,7 @@ import {identity,json,failure} from '@/lib/sentinel/api';
 import {buildFollowing,CHANGE_WINDOW_DAYS,type FollowInput} from '@/lib/sentinel/thesis-monitor';
 import {caseEvidenceScore} from '@/lib/sentinel/evidence-score';
 import {friendlyLabel} from '@/lib/sentinel/screen-label';
+import {FIGURE_SELECTION_V1,figuresLabel} from '@/lib/sentinel/financial';
 export const dynamic='force-dynamic';
 
 /** Followed companies: thesis status from the owner's kill criteria, plus what changed this week. Stored records only. */
@@ -29,6 +30,7 @@ export async function GET(request:Request){
    if(ticker)for(const r of (await db.prepare("SELECT id,created_at,body FROM signal_log WHERE owner=? AND kind='discovery_case' AND json_extract(body,'$.symbol')=? AND created_at>=? ORDER BY created_at DESC LIMIT 2").bind(owner,ticker,since).all<{id:string;created_at:string;body:string}>()).results){const c={...JSON.parse(r.body),id:r.id,createdAt:r.created_at},s=caseEvidenceScore(c);changes.push({kind:'case',at:c.event?.publishedAt??r.created_at,text:`Sentinel case: ${c.event?.headline??'news'}${c.decision?.version==='research-screen-v2'?` · ${friendlyLabel(c.conclusion)}`:''}${s.score!==null?` · evidence ${s.score}/100`:''}`,url:c.event?.url??null});}
    items.push({entityId:e.id,name:e.name,ticker,thesis:memo?{text:memo.thesis,recordedAt:memo.known_from}:null,criteria,changes});
   }
-  return json(buildFollowing(items,now));
+  // Kill criteria are evaluated with figure-selection-v1 (unchanged until decision-replay-v2); shown as "figures: v1".
+  return json({...buildFollowing(items,now),figureSelection:FIGURE_SELECTION_V1,figures:figuresLabel(FIGURE_SELECTION_V1)});
  }catch(e){return failure(e)}
 }

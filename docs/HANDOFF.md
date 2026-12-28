@@ -1070,3 +1070,28 @@ Measured locally on synthetic data (`signal_log` shaped like production: 6 KB ca
 **Data-check flags:** v1 MCY C5, MUX C1+C3; v2 none. No other company flags under either.
 
 Waiting for the founder's decision.
+
+## 2026-12-28 (later) — Claude Code (Opus): fix 4 continued after the founder's decision
+
+**Founder decision:**
+- Accept every extra change in the before/after table; no rule to keep quarterly restatements (listed as a known limit).
+- Move the company page and filing explanation to v2.
+- Keep the decision workflow and kill criteria on v1, labelled "figures: v1".
+
+**Checked first:** neither the company page nor the filing explanation feeds a stored case, outcome, experiment or comparison. The company page writes only the shared price archive; the filing explanation archives the SEC document it reads and returns its text.
+
+**Built on top of the WIP commit:**
+- Company page and filing explanation read v2 ("figures: v2"; the selection note is shown under the Key figures row).
+- Decision workflow (`impliedFor` sources, `compareFor`), kill criteria (`criteria.ts`, `/api/criteria`, `/api/following`) pass v1 explicitly and return/show "figures: v1".
+
+**Tests:** 344, 340 pass; the same 4 known failures (issue #53), identical failure messages on main and the branch. New:
+- `tests/figure-selection.test.mjs` (5);
+- two Miniflare tests: new versus old case for MUX- and MCY-shaped companies, the company page matching the new case, the dry run per version, and "figures: v1" on the v1 surfaces.
+- The data-checks route test now expects the company page to show no flag for the MUX shape. That is the decided change.
+
+**Rows read (`scripts/figure-selection-workload.mjs`, real SEC companyfacts and submissions, local Miniflare, main versus branch):** identical.
+- MUX: 7,163 per assessment company file; 7,166 case view; 14,333 company page.
+- MCY: 6,544; 6,548; 13,098.
+- AAPL: 9,157; 9,162; 18,327.
+
+PR opened, not merged.

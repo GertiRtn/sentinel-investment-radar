@@ -22,6 +22,7 @@ export function FollowingMonitor() {
       <div>
         <p className="section-kicker">YOUR WATCHLIST</p><h2 className="page-heading">Following</h2>
         <p className="mt-1 text-[15px]">{d.summary}</p>
+        {d.figures && <p className="mt-1 text-[11px] text-muted-foreground">Kill criteria checked with SEC {d.figures}</p>}
         <details className="status-explainer"><summary>What do these statuses mean?</summary><p>Status comes only from your own kill criteria: Broken = a criterion tripped · Weakening = a condition is already met but not yet for long enough · Holding = every criterion evaluated and passing · Can’t check = something could not be evaluated (never counted as holding).</p></details>
       </div>
       {d.rows.length ? (

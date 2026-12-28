@@ -150,6 +150,8 @@ export const FIGURE_SELECTION_RULES=Object.freeze({version:FIGURE_SELECTION_V2,
  annualForms:Object.freeze(['10-K','10-K/A','20-F','20-F/A','40-F','40-F/A']),
  revenueTotalTag:'Revenues',revenueTotalShare:0.5,
  revenueNote:'Revenue taken from the total Revenues tag; another revenue tag was far smaller.'});
+/** Short user-facing label for which selection produced the figures on a surface. */
+export const figuresLabel=(selection:string|null|undefined)=>selection===FIGURE_SELECTION_V2?'figures: v2':'figures: v1';
 /** The selection a stored case was assessed with: v2 only when the case says so, otherwise v1. */
 export const caseFigureSelection=(kase:any)=>kase?.figureSelection===FIGURE_SELECTION_V2?FIGURE_SELECTION_V2:FIGURE_SELECTION_V1;
 const isAnnualForm=(f:FinancialFact)=>(FIGURE_SELECTION_RULES.annualForms as readonly string[]).includes(f.form);

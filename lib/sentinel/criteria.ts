@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {database,iso} from '@/db/store';
 import {ApiError} from './api';
 import {companyFile} from './edgar';
-import type {Figure} from './financial';
+import {TAG_LIST_V1,FIGURE_SELECTION_V1,type Figure} from './financial';
 // period: 'year' (default, the original meaning) or 'quarter' (opt-in, 2026-11-12). basis: 'level' compares the reported value;
 // 'yoy_pct' compares the % change against the same quarter a year earlier (quarterly only), which removes seasonality.
 const comparison=z.object({metric:z.string().min(1).max(80),op:z.enum(['>','>=','<','<=','==','!=']),value:z.number().finite(),consecutive_periods:z.number().int().min(1).max(10).default(1),period:z.enum(['year','quarter']).optional(),basis:z.enum(['level','yoy_pct']).optional()}).strict();
@@ -74,7 +74,8 @@ export function compareReplay(earlier:any,fresh:any,earlierId:string){
 export async function evaluateCriterion(criterion:any,memo:any,asOf:string){
  const db=database(),now=iso();const prior=await db.prepare('SELECT * FROM criterion_evaluation WHERE kill_criterion_id=? ORDER BY evaluated_at DESC,id DESC LIMIT 1').bind(criterion.id).first<any>();
  const replay=await db.prepare('SELECT * FROM criterion_evaluation WHERE kill_criterion_id=? AND as_of=? ORDER BY evaluated_at,id LIMIT 1').bind(criterion.id,asOf).first<any>();
- const company=await companyFile(memo.entity_id,asOf,'public',memo.owner);
+ // Kill criteria stay on figure-selection-v1 until decision-replay-v2 is approved.
+ const company=await companyFile(memo.entity_id,asOf,'public',memo.owner,TAG_LIST_V1,FIGURE_SELECTION_V1);
  // Always recompute. An earlier evaluation of the same moment is compared, never served: a snapshot taken
  // before a backfill completed rests on incomplete data, and serving it would hide the divergence.
  const fresh=evaluate(JSON.parse(criterion.predicate_json),company.figures,company.filings,asOf,company.quarterlyFigures);
