@@ -12,6 +12,7 @@ import {ideaCard,portfolioFit,type PortfolioFit} from './idea-card';
 import {practiceState,type PracticeTrade} from './practice';
 import {AUTO_POLICY} from './auto-practice';
 import {buildThesis} from './thesis';
+import {TAG_LIST_V1,caseFigureSelection} from './financial';
 
 /** Shared by the case sheet (/api/case-context) and the idea list (/api/ideas): one stored case → context + idea card. Read-only. */
 export type CaseRow={id:string;created_at:string;body:string};
@@ -31,7 +32,7 @@ const fitFor=(symbol:string,h:Awaited<ReturnType<typeof holdings>>):PortfolioFit
 
 export async function caseIdea(owner:string,kase:any,held:Awaited<ReturnType<typeof holdings>>){
  const asOf=String(kase.createdAt);let figures:any[]=[],quarterly:any[]=[],sic:string|null=null;const notes:string[]=[];
- if(kase.identity?.cik){try{const file=await companyFile('sec:'+kase.identity.cik,asOf,'recorded',owner);figures=file.figures;quarterly=file.quarterlyFigures;sic=file.entity?.sic==null?null:String(file.entity.sic);}catch{notes.push('SEC figures could not be loaded.');}}
+ if(kase.identity?.cik){try{const file=await companyFile('sec:'+kase.identity.cik,asOf,'recorded',owner,TAG_LIST_V1,caseFigureSelection(kase));figures=file.figures;quarterly=file.quarterlyFigures;sic=file.entity?.sic==null?null:String(file.entity.sic);}catch{notes.push('SEC figures could not be loaded.');}}
  const pack=buildEvidencePack({caseId:kase.id,kase,figures,quarterlyFigures:quarterly,asOf,recordedBy:asOf});pack.missing.push(...notes);
  const context=whatChanged(pack,kase),score=caseEvidenceScore(kase),match=caseEventMatch(kase);
  // `thesis(price)` rebuilds the panel once the owner has asked for prices; the observations do not change.

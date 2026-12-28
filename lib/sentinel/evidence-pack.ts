@@ -90,7 +90,8 @@ function factItem(f: Figure, kind: 'annual_fact' | 'quarterly_fact', label: stri
     source: { name: single ? `SEC ${i.form} (${i.source_tag})` : `Computed from SEC filings (${f.method})`, url: single ? sec(i.accession, cik) : null, accession: single ? i.accession : null, rawEventId: single ? i.raw_event_id : null },
     sourceTime: single ? i.filed : f.known_from, capturedAt: single ? i.recorded_at : null,
     confidence: f.confidence, stale: isStale(f.period_end, asOf), shareable: true,
-    note: f.confidence === 'estimated' ? f.reason : null,
+    // figure-selection-v2 notes (annual beat quarterly; total Revenues used) are shown; v1 figures carry none.
+    note: f.confidence === 'estimated' ? f.reason : f.selectionNote ?? null,
   };
 }
 

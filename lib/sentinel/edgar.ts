@@ -1,7 +1,7 @@
 import {env} from 'cloudflare:workers';
 import {database,hash,iso} from '@/db/store';
 import {ApiError} from './api';
-import {parseFacts,derive,quarterlyFigures,TAG_LIST_V1,type FinancialFact} from './financial';
+import {parseFacts,derive,quarterlyFigures,TAG_LIST_V1,FIGURE_SELECTION_V1,type FinancialFact} from './financial';
 /**
  * What the fact parser reads: `facts-parser-v3` (2026-11-17) = cover-page share counts (amended filings handled), every
  * tag in every tag list (xbrl-tags-v1, v2 and v3) and markers for claim tags that cannot be read (v2: 2026-11-16). A successful ingest records it per company in source_state, so a reader can tell "SEC data was
@@ -53,12 +53,12 @@ export async function ingest(cik:string,email:string){
  return {entity_id:id,newFilings:added,observations:parsed.length};
  }catch(e){await db.prepare('INSERT INTO sec_run(id,entity_id,known_from,status,message) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),id,iso(),'failed',e instanceof Error?e.message:'Ingest failed').run();throw e;}
 }
-export async function companyFile(entityId:string,asOf:string,mode='public',owner='',tagList:string=TAG_LIST_V1){
+export async function companyFile(entityId:string,asOf:string,mode='public',owner='',tagList:string=TAG_LIST_V1,selection:string=FIGURE_SELECTION_V1){
  const db=database(),entity=await db.prepare('SELECT * FROM entity WHERE id=?').bind(entityId).first<any>();if(!entity)throw new ApiError(404,'Company not found');
  const runs=(await db.prepare('SELECT * FROM sec_run WHERE entity_id=? ORDER BY known_from DESC LIMIT 10').bind(entityId).all()).results;const lastGood=runs.find(r=>r.status==='success');
  const records=(await db.prepare("SELECT f.* FROM financial_fact f WHERE entity_id=? AND EXISTS(SELECT 1 FROM sec_run s WHERE s.entity_id=f.entity_id AND s.status='success' AND s.raw_event_id=f.raw_event_id AND (?='public' OR s.known_from<=?))").bind(entityId,mode,asOf).all<FinancialFact>()).results;
- const figures=derive(records,asOf,mode==='recorded'?asOf:undefined,tagList);const filings=(await db.prepare("SELECT * FROM filing WHERE entity_id=? AND known_from<=? AND (?='public' OR recorded_at<=?) ORDER BY known_from DESC,accession DESC").bind(entityId,asOf,mode,asOf).all()).results;
+ const figures=derive(records,asOf,mode==='recorded'?asOf:undefined,tagList,selection);const filings=(await db.prepare("SELECT * FROM filing WHERE entity_id=? AND known_from<=? AND (?='public' OR recorded_at<=?) ORDER BY known_from DESC,accession DESC").bind(entityId,asOf,mode,asOf).all()).results;
  const estimates=(await db.prepare('SELECT * FROM maintenance_estimate WHERE entity_id=? AND owner=? AND known_from<=? ORDER BY known_from DESC').bind(entityId,owner,asOf).all()).results;
  for(const f of figures.filter(f=>f.metric==='maintenance_capex')){const e=estimates.find(e=>e.period_end===f.period_end);if(e){f.value=Number(e.value);f.confidence='estimated';f.method=String(e.method);f.known_from=String(e.known_from);f.reason='Human estimate; separate owner-earnings reconciliation still required';}}
- return {entity,figures,quarterlyFigures:quarterlyFigures(records,asOf,mode==='recorded'?asOf:undefined,tagList),tagList,filings,estimates,asOf,mode,lastGoodAt:lastGood?.known_from||null,stale:!lastGood||Date.now()-Date.parse(String(lastGood.known_from))>86400000||runs[0]?.status==='failed',runs,notice:mode==='recorded'?'Only data captured by Sentinel by the cutoff.':'Reconstructed public filing history, captured later. Filed dates have day precision: values become eligible at the end of that UTC date. Not a record of what Sentinel held then.',coverage:records.length?'us-gaap-supported-tags':'No supported USD US-GAAP facts; IFRS and custom tags are unavailable.'};
+ return {entity,figures,quarterlyFigures:quarterlyFigures(records,asOf,mode==='recorded'?asOf:undefined,tagList),tagList,figureSelection:selection,filings,estimates,asOf,mode,lastGoodAt:lastGood?.known_from||null,stale:!lastGood||Date.now()-Date.parse(String(lastGood.known_from))>86400000||runs[0]?.status==='failed',runs,notice:mode==='recorded'?'Only data captured by Sentinel by the cutoff.':'Reconstructed public filing history, captured later. Filed dates have day precision: values become eligible at the end of that UTC date. Not a record of what Sentinel held then.',coverage:records.length?'us-gaap-supported-tags':'No supported USD US-GAAP facts; IFRS and custom tags are unavailable.'};
 }

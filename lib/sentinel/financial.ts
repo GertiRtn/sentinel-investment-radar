@@ -54,7 +54,9 @@ const KNOWN=new Map<string,Set<string>>();for(const l of Object.values(TAG_LISTS
 /** A fact is left out only when its tag belongs to another tag list and not to this one (so a v2-only tag never reaches a v1 figure). */
 const outside=(list:Record<string,string[]>,f:FinancialFact)=>!!KNOWN.get(f.metric)?.has(f.source_tag)&&!list[f.metric]?.includes(f.source_tag);
 export type FinancialFact={id:string;entity_id:string;metric:string;source_tag:string;value:number;unit:string;period_start:string;period_end:string;fiscal_year:number|null;fiscal_period:string|null;form:string;known_from:string;filed:string;accession:string;raw_event_id:string;recorded_at:string};
-export type Figure={metric:string;value:number|null;unit:string;period_end:string;known_from:string|null;inputs:FinancialFact[];alsoReported?:FinancialFact[];method:string;tagList?:string;confidence:'computed'|'estimated'|'unavailable'|'reported';reason:string};
+export type Figure={metric:string;value:number|null;unit:string;period_end:string;known_from:string|null;inputs:FinancialFact[];alsoReported?:FinancialFact[];method:string;tagList?:string;confidence:'computed'|'estimated'|'unavailable'|'reported';reason:string;
+ /** figure-selection-v2 only: the selection rule, why this value was chosen over another, and the values it was chosen over. */
+ figureSelection?:string;selectionNote?:string;conflicts?:FinancialFact[]};
 export const day=(d:string)=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d));
 export function parseFacts(data:any,entity:string,raw:string,recorded:string):FinancialFact[]{
  const out:FinancialFact[]=[],pairs=new Map<string,[string,string]>();for(const list of Object.values(TAG_LISTS))for(const [metric,tags] of Object.entries(list))for(const tag of tags)pairs.set(metric+'|'+tag,[metric,tag]);
@@ -129,6 +131,55 @@ export function quarterlyFigures(rows:FinancialFact[],asOf:string,recordedAsOf?:
 function candidates(rows:FinancialFact[],asOf:string,recordedAsOf:string|undefined,TAGS:Record<string,string[]>){
  const m=new Map<string,FinancialFact[]>();for(const f of rows){if(outside(TAGS,f)||!TAGS[f.metric]?.includes(f.source_tag))continue;if(f.known_from>asOf||recordedAsOf&&f.recorded_at>recordedAsOf||!annual(f))continue;const k=f.metric+':'+f.period_end;m.set(k,[...(m.get(k)??[]),f]);}return m;
 }
+/**
+ * Figure selection versions (2026-12-28). New versions, never edits: stored cases keep the rule they were assessed with
+ * (a case without `figureSelection` is v1), and only new assessments use the current one.
+ *  - figure-selection-v1: for an annual period, the most recently filed value wins, then the tag order.
+ *  - figure-selection-v2: for full-year revenue, net income, diluted EPS, operating cash flow and capital spending, a value
+ *    from an ANNUAL filing (10-K, 20-F, 40-F, or their amendments) for that exact period beats a quarterly report's value;
+ *    a quarterly value is used only when no annual filing reports the period. Within the same kind of filing, v1's order
+ *    applies. A quarterly value of the same tag that differs is kept visible (`conflicts`, `selectionNote`). Revenue: when
+ *    the tag chosen by the tag order is below half of the total `Revenues` tag in the same filing (data-checks C5), the
+ *    total is used, with a note. Every other metric, balance, and quarter is selected exactly as in v1. known_from is unchanged.
+ */
+export const FIGURE_SELECTION_V1='figure-selection-v1',FIGURE_SELECTION_V2='figure-selection-v2';
+/** The rule new assessments use. */
+export const FIGURE_SELECTION_CURRENT=FIGURE_SELECTION_V2;
+export const FIGURE_SELECTION_RULES=Object.freeze({version:FIGURE_SELECTION_V2,
+ annualFirstMetrics:Object.freeze(['revenue','net_income','eps_diluted','cfo','capex']),
+ annualForms:Object.freeze(['10-K','10-K/A','20-F','20-F/A','40-F','40-F/A']),
+ revenueTotalTag:'Revenues',revenueTotalShare:0.5,
+ revenueNote:'Revenue taken from the total Revenues tag; another revenue tag was far smaller.'});
+/** The selection a stored case was assessed with: v2 only when the case says so, otherwise v1. */
+export const caseFigureSelection=(kase:any)=>kase?.figureSelection===FIGURE_SELECTION_V2?FIGURE_SELECTION_V2:FIGURE_SELECTION_V1;
+const isAnnualForm=(f:FinancialFact)=>(FIGURE_SELECTION_RULES.annualForms as readonly string[]).includes(f.form);
+const fmt=(v:number)=>Math.abs(v)>=1e6?(v/1e6).toFixed(1)+'M':String(v);
+/** figure-selection-v2 for annual periods: the chosen facts and, per metric:period, a note and the values set aside. */
+export function selectFactsV2(rows:FinancialFact[],asOf:string,recordedAsOf?:string,tagList:string=TAG_LIST_V1){
+ const TAGS=listOf(tagList),R=FIGURE_SELECTION_RULES,first=R.annualFirstMetrics as readonly string[];
+ const base=selectFacts(rows,asOf,recordedAsOf,tagList),cands=candidates(rows,asOf,recordedAsOf,TAGS),notes=new Map<string,{note:string;conflicts:FinancialFact[]}>();
+ const pri=(f:FinancialFact)=>{const i=TAGS[f.metric]?.indexOf(f.source_tag)??-1;return i<0?99:i;};
+ // v1's order within one kind of filing: later filing date, then tag order, then accession.
+ const v1Better=(f:FinancialFact,o:FinancialFact)=>f.known_from>o.known_from||f.known_from===o.known_from&&(pri(f)<pri(o)||pri(f)===pri(o)&&f.accession>o.accession);
+ const out=base.map(old=>{
+  const key=old.metric+':'+old.period_end;
+  if(!first.includes(old.metric)||!old.period_start)return old;
+  const all=(cands.get(key)??[]).filter(f=>f.period_start);
+  const annualOnes=all.filter(isAnnualForm);
+  let pick=old;
+  if(annualOnes.length){pick=annualOnes.reduce((b,f)=>v1Better(f,b)?f:b);}
+  const conflicts=all.filter(f=>!isAnnualForm(f)&&f.source_tag===pick.source_tag&&f.value!==pick.value&&isAnnualForm(pick));
+  const parts:string[]=[];
+  if(conflicts.length){const q=conflicts.sort((a,b)=>b.known_from.localeCompare(a.known_from))[0];parts.push(`A quarterly report (${q.form} filed ${q.filed}) gives ${fmt(q.value)} for this full year; the annual filing's value (${pick.form} filed ${pick.filed}) is used.`);}
+  if(old.metric==='revenue'&&pick.source_tag!==R.revenueTotalTag){
+   const total=all.filter(f=>f.source_tag===R.revenueTotalTag&&f.accession===pick.accession&&f.value>0).reduce<FinancialFact|null>((b,f)=>!b||v1Better(f,b)?f:b,null);
+   if(total&&pick.value<R.revenueTotalShare*total.value){pick=total;parts.push(R.revenueNote);}
+  }
+  if(parts.length)notes.set(key,{note:parts.join(' '),conflicts});
+  return pick;
+ });
+ return {facts:out,notes};
+}
 export function selectFacts(rows:FinancialFact[],asOf:string,recordedAsOf?:string,tagList:string=TAG_LIST_V1){
  const choices=new Map<string,FinancialFact>(),TAGS=listOf(tagList);
  for(const f of rows){if(outside(TAGS,f))continue;if(f.known_from>asOf||recordedAsOf&&f.recorded_at>recordedAsOf||!annual(f))continue;const key=f.metric+':'+f.period_end;const old=choices.get(key);const priority=TAGS[f.metric]?.indexOf(f.source_tag)??99;const oldPriority=old?TAGS[old.metric]?.indexOf(old.source_tag)??99:99;
@@ -136,8 +187,10 @@ export function selectFacts(rows:FinancialFact[],asOf:string,recordedAsOf?:strin
  if(!old||f.known_from>old.known_from||f.known_from===old.known_from&&(priority<oldPriority||priority===oldPriority&&f.accession>old.accession))choices.set(key,f);
  }return [...choices.values()];
 }
-export function derive(rows:FinancialFact[],asOf:string,recordedAsOf?:string,tagList:string=TAG_LIST_V1):Figure[]{
- const TAGS=listOf(tagList),selected=selectFacts(rows,asOf,recordedAsOf,tagList),cands=candidates(rows,asOf,recordedAsOf,TAGS),periods=[...new Set(selected.filter(f=>f.period_start).map(f=>f.period_end))].sort();const all:Figure[]=[];const byPeriod=new Map<string,Record<string,Figure>>();
+export function derive(rows:FinancialFact[],asOf:string,recordedAsOf?:string,tagList:string=TAG_LIST_V1,selection:string=FIGURE_SELECTION_V1):Figure[]{
+ if(selection!==FIGURE_SELECTION_V1&&selection!==FIGURE_SELECTION_V2)throw new Error('Unknown figure selection '+selection);
+ const v2=selection===FIGURE_SELECTION_V2?selectFactsV2(rows,asOf,recordedAsOf,tagList):null;
+ const TAGS=listOf(tagList),selected=v2?v2.facts:selectFacts(rows,asOf,recordedAsOf,tagList),cands=candidates(rows,asOf,recordedAsOf,TAGS),periods=[...new Set(selected.filter(f=>f.period_start).map(f=>f.period_end))].sort();const all:Figure[]=[];const byPeriod=new Map<string,Record<string,Figure>>();
  for(const end of periods){const map:Record<string,Figure>={};
  for(const metric of Object.keys(TAGS)){const f=selected.find(f=>f.metric===metric&&f.period_end===end);const also=f?(cands.get(metric+':'+end)??[]).filter(x=>x.source_tag!==f.source_tag):[];map[metric]={...(also.length?{alsoReported:also}:{}),metric,value:f?.value??null,unit:metric==='shares_diluted'?'shares':metric==='eps_diluted'?'USD/shares':'USD',period_end:end,known_from:f?.known_from||null,inputs:f?[f]:[],method:f?'reported:'+f.source_tag:'unavailable',confidence:f?'reported':'unavailable',reason:f?'Reported annual period or year-end balance':'No supported tag for this annual period'};}
  const calc=(metric:string,deps:Figure[],fn:(v:number[])=>number,method:string,unit='ratio',estimate=false)=>{
@@ -160,6 +213,7 @@ export function derive(rows:FinancialFact[],asOf:string,recordedAsOf?:string,tag
  calc('roic',[map.nopat,map.invested_capital,prior?.invested_capital||missing('prior invested capital')],v=>v[1]+v[2]>0?v[0]/((v[1]+v[2])/2):NaN,'average-annual-ic-roic-v1','ratio',true);
  for(const k of [3,4,5]){const baseEnd=periods.find(p=>Math.abs((Date.parse(end)-Date.parse(p))/86400000-365.25*k)<40);const base=baseEnd?byPeriod.get(baseEnd):null;calc('incremental_roic_'+k+'y',[map.nopat,base?.nopat||missing('base nopat'),map.invested_capital,base?.invested_capital||missing('base invested capital')],v=>v[2]-v[3]>0?(v[0]-v[1])/(v[2]-v[3]):NaN,'incremental-roic-'+k+'y-v1','ratio',true);}
  map.maintenance_capex={...missing('maintenance_capex'),unit:'USD',reason:'Supply a dated human estimate and triangulation method'};map.owner_earnings={...missing('owner_earnings'),unit:'USD',reason:'Requires maintenance capex and a complete owner-earnings reconciliation; depreciation is not a substitute'};
- byPeriod.set(end,map);all.push(...Object.values(map).map(f=>({...f,tagList})));
+ byPeriod.set(end,map);all.push(...Object.values(map).map(f=>{if(!v2)return {...f,tagList};const n=v2.notes.get(f.metric+':'+end);
+  return {...f,tagList,figureSelection:selection,...(n&&f.method.startsWith('reported:')?{selectionNote:n.note,...(n.conflicts.length?{conflicts:n.conflicts}:{})}:{})};}));
  }return all;
 }

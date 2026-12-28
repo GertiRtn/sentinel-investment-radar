@@ -7,6 +7,7 @@ import {companyFile} from './edgar';
 import {archivedDailyBars} from './daily-bars';
 import {closesOf} from './market-model';
 import {assessInvestmentCase,INVESTMENT_CASE_VERSION} from './investment-case';
+import {TAG_LIST_V1,caseFigureSelection} from './financial';
 
 export async function storedInvestmentCase(owner:string,caseId:string){
  const row=await database().prepare("SELECT id,created_at,body FROM signal_log WHERE owner=? AND kind='investment_case' AND json_extract(body,'$.caseId')=? ORDER BY created_at DESC,id DESC LIMIT 1").bind(owner,caseId).first<{id:string;created_at:string;body:string}>();
@@ -22,7 +23,7 @@ export async function assessCase(owner:string,caseId:string){
  let sic:string|null=null,annual:any[]=[],quarterly:any[]=[],filings:any[]|null=null;
  if(/^\d{10}$/.test(cik)){
   sic=(await db.prepare('SELECT sic FROM entity WHERE id=?').bind('sec:'+cik).first<{sic:string|null}>())?.sic??null;
-  try{const file=await companyFile('sec:'+cik,asOf,'recorded',owner);annual=file.figures;quarterly=file.quarterlyFigures;filings=(file.filings as any[]).map(f=>({form:String(f.form),items:f.items??null,filed_at:String(f.filed_at)}));}catch{}
+  try{const file=await companyFile('sec:'+cik,asOf,'recorded',owner,TAG_LIST_V1,caseFigureSelection(kase));annual=file.figures;quarterly=file.quarterlyFigures;filings=(file.filings as any[]).map(f=>({form:String(f.form),items:f.items??null,filed_at:String(f.filed_at)}));}catch{}
  }
  let stock:any[]|null=null,spy:any[]|null=null;
  const creds=env as unknown as {ALPACA_DATA_KEY_ID?:string;ALPACA_DATA_SECRET?:string};
